@@ -44,25 +44,115 @@ class ProductStockSynchronizer
     }
 
     /**
+     * 在庫の整合を診断する. DB は変更しない.
+     *
+     * - missing: dtb_product_stock の行が無い規格の ID
+     * - duplicated: dtb_product_stock の行が重複している規格の ID
+     * - in_stock_mismatched: in_stock が在庫数と合っていない規格の ID (in_stock 列が無い場合は null)
+     * - legacy_mismatched: 旧列と dtb_product_stock の値がずれている規格 (旧列が無い場合は null)
+     *
+     * @return array{
+     *     missing: list<int>,
+     *     duplicated: list<int>,
+     *     in_stock_mismatched: list<int>|null,
+     *     legacy_mismatched: list<array{product_class_id: int, product_class_stock: string|null, product_stock_stock: string|null}>|null
+     * }
+     */
+    public function diagnose(): array
+    {
+        $columns = $this->getProductClassColumns();
+
+        $inStockMismatched = null;
+        if (in_array(self::IN_STOCK_COLUMN, $columns, true)) {
+            $inStockMismatched = array_map(intval(...), $this->connection->fetchFirstColumn(
+                'SELECT pc.id FROM dtb_product_class pc WHERE pc.in_stock <> '.$this->inStockExpression('pc').' ORDER BY pc.id'
+            ));
+        }
+
+        $legacyMismatched = null;
+        if (in_array(self::LEGACY_STOCK_COLUMN, $columns, true)) {
+            $legacyMismatched = array_map(fn (array $row): array => [
+                'product_class_id' => (int) $row['id'],
+                'product_class_stock' => $row['product_class_stock'] === null ? null : (string) $row['product_class_stock'],
+                'product_stock_stock' => $row['product_stock_stock'] === null ? null : (string) $row['product_stock_stock'],
+            ], $this->findLegacyMismatched($this->connection));
+        }
+
+        return [
+            'missing' => array_map(fn (array $row): int => (int) $row['id'], $this->findMissing($this->connection)),
+            'duplicated' => array_map(fn (array $row): int => (int) $row['id'], $this->findDuplicated($this->connection)),
+            'in_stock_mismatched' => $inStockMismatched,
+            'legacy_mismatched' => $legacyMismatched,
+        ];
+    }
+
+    /**
+     * 在庫の不整合を修復する.
+     *
+     * 旧列が残っている場合は syncFromLegacyStockColumn() で補完する. 旧列が無い場合は次のとおり補完する.
+     * - dtb_product_stock の行が無い規格は, 在庫数 0 (在庫無制限なら null) で作成する
+     * - dtb_product_stock の行が重複している規格は, 最も少ない在庫数で 1 行にまとめる (売り越しを防ぐため)
+     *
+     * 最後に in_stock を再計算する.
+     *
+     * @param bool $preferLegacy 旧列と値がずれている場合に旧列の値を採用するかどうか
+     *
+     * @return array{created: int, deduplicated: int, mismatched: int, overwritten: int, in_stock_updated: int}
+     */
+    public function repair(bool $preferLegacy = false): array
+    {
+        if ($this->hasLegacyStockColumn()) {
+            $result = $this->syncFromLegacyStockColumn($preferLegacy);
+        } else {
+            $result = ['created' => 0, 'deduplicated' => 0, 'mismatched' => 0, 'overwritten' => 0];
+            $this->connection->transactional(function (Connection $conn) use (&$result): void {
+                foreach ($this->findMissing($conn) as $row) {
+                    $this->insertProductStock($conn, (int) $row['id'], $this->isTrue($row['stock_unlimited']) ? null : '0');
+                    $result['created']++;
+                }
+
+                foreach ($this->findDuplicated($conn) as $row) {
+                    $id = (int) $row['id'];
+                    $stock = $this->isTrue($row['stock_unlimited'])
+                        ? null
+                        : $conn->fetchOne('SELECT MIN(stock) FROM dtb_product_stock WHERE product_class_id = ?', [$id]);
+                    $conn->executeStatement('DELETE FROM dtb_product_stock WHERE product_class_id = ?', [$id]);
+                    $this->insertProductStock($conn, $id, $stock === null || $stock === false ? null : (string) $stock);
+                    $result['deduplicated']++;
+                }
+            });
+
+            if ($result['created'] > 0 || $result['deduplicated'] > 0) {
+                log_info('[ProductStockSynchronizer] dtb_product_stock を補完しました', $result);
+            }
+        }
+
+        $result['in_stock_updated'] = $this->recalculateInStock();
+
+        return $result;
+    }
+
+    /**
      * 旧列 dtb_product_class.stock から dtb_product_stock を補完する.
      *
      * - dtb_product_stock の行が無い規格は, 旧列の値で行を作成する
      * - dtb_product_stock の行が重複している規格は, 旧列の値で 1 行にまとめる (Version20230928014611 と同じ扱い)
-     * - 値がずれている規格は dtb_product_stock を正とし, ずれをログに残す
+     * - 値がずれている規格は dtb_product_stock を正とし, ずれをログに残す.
+     *   $preferLegacy が true の場合は旧列の値で dtb_product_stock を上書きする
      *
      * 旧列が存在しない場合は何もしない.
      *
-     * @return array{created: int, deduplicated: int, mismatched: int}
+     * @return array{created: int, deduplicated: int, mismatched: int, overwritten: int}
      */
-    public function syncFromLegacyStockColumn(): array
+    public function syncFromLegacyStockColumn(bool $preferLegacy = false): array
     {
-        $result = ['created' => 0, 'deduplicated' => 0, 'mismatched' => 0];
+        $result = ['created' => 0, 'deduplicated' => 0, 'mismatched' => 0, 'overwritten' => 0];
 
         if (!$this->hasLegacyStockColumn()) {
             return $result;
         }
 
-        $this->connection->transactional(function (Connection $conn) use (&$result): void {
+        $this->connection->transactional(function (Connection $conn) use (&$result, $preferLegacy): void {
             $result['created'] = (int) $conn->fetchOne(
                 'SELECT COUNT(*) FROM dtb_product_class pc
                   WHERE NOT EXISTS (SELECT 1 FROM dtb_product_stock ps WHERE ps.product_class_id = pc.id)'
@@ -71,7 +161,11 @@ class ProductStockSynchronizer
                 'SELECT COUNT(*) FROM (SELECT product_class_id FROM dtb_product_stock
                   WHERE product_class_id IS NOT NULL GROUP BY product_class_id HAVING COUNT(*) > 1) duplicated'
             );
-            $result['mismatched'] = $this->logLegacyStockMismatches();
+            if ($preferLegacy) {
+                $result['overwritten'] = $this->overwriteWithLegacyStock($conn);
+            } else {
+                $result['mismatched'] = $this->logLegacyStockMismatches();
+            }
 
             foreach ($this->getSyncFromLegacyStockColumnSql() as $sql) {
                 $conn->executeStatement($sql);
@@ -137,18 +231,35 @@ class ProductStockSynchronizer
      */
     public function logLegacyStockMismatches(): int
     {
-        $mismatched = $this->connection->fetchAllAssociative(
-            'SELECT pc.id, pc.stock AS product_class_stock, ps.stock AS product_stock_stock
-               FROM dtb_product_class pc
-               JOIN dtb_product_stock ps ON ps.product_class_id = pc.id
-              WHERE pc.stock_unlimited = ?
-                AND (SELECT COUNT(*) FROM dtb_product_stock ps2 WHERE ps2.product_class_id = pc.id) = 1
-                AND (pc.stock <> ps.stock OR (pc.stock IS NULL AND ps.stock IS NOT NULL) OR (pc.stock IS NOT NULL AND ps.stock IS NULL))',
-            [false],
-            ['boolean']
-        );
+        $mismatched = $this->findLegacyMismatched($this->connection);
         foreach ($mismatched as $row) {
             log_warning('[ProductStockSynchronizer] dtb_product_class.stock と dtb_product_stock.stock がずれているため dtb_product_stock を正とします', [
+                'product_class_id' => (int) $row['id'],
+                'dtb_product_class.stock' => $row['product_class_stock'],
+                'dtb_product_stock.stock' => $row['product_stock_stock'],
+            ]);
+        }
+
+        return count($mismatched);
+    }
+
+    /**
+     * 旧列 dtb_product_class.stock と値がずれている dtb_product_stock.stock を旧列の値で上書きする.
+     *
+     * 重複行のある規格は, 補完で旧列の値にそろえるため対象外とする.
+     * 旧列が存在することを前提とする.
+     *
+     * @return int 上書きした規格の数
+     */
+    private function overwriteWithLegacyStock(Connection $conn): int
+    {
+        $mismatched = $this->findLegacyMismatched($conn);
+        foreach ($mismatched as $row) {
+            $conn->executeStatement(
+                'UPDATE dtb_product_stock SET stock = ?, update_date = CURRENT_TIMESTAMP WHERE product_class_id = ?',
+                [$row['product_class_stock'], (int) $row['id']]
+            );
+            log_warning('[ProductStockSynchronizer] dtb_product_class.stock の値で dtb_product_stock.stock を上書きしました', [
                 'product_class_id' => (int) $row['id'],
                 'dtb_product_class.stock' => $row['product_class_stock'],
                 'dtb_product_stock.stock' => $row['product_stock_stock'],
@@ -181,8 +292,7 @@ class ProductStockSynchronizer
      */
     public function getRecalculateInStockSql(): string
     {
-        // 在庫無制限, または在庫数が 1 以上
-        $inStock = '(dtb_product_class.stock_unlimited OR EXISTS (SELECT 1 FROM dtb_product_stock ps WHERE ps.product_class_id = dtb_product_class.id AND ps.stock >= 1))';
+        $inStock = $this->inStockExpression('dtb_product_class');
 
         return 'UPDATE dtb_product_class SET in_stock = '.$inStock.' WHERE in_stock <> '.$inStock;
     }
@@ -203,5 +313,89 @@ class ProductStockSynchronizer
         }
 
         return $columns;
+    }
+
+    /**
+     * 在庫の有無 (在庫無制限, または在庫数が 1 以上) を求める SQL の式.
+     *
+     * @param string $productClass dtb_product_class を参照する名前 (テーブル名または別名)
+     */
+    private function inStockExpression(string $productClass): string
+    {
+        return '('.$productClass.'.stock_unlimited OR EXISTS (SELECT 1 FROM dtb_product_stock ps WHERE ps.product_class_id = '.$productClass.'.id AND ps.stock >= 1))';
+    }
+
+    /**
+     * dtb_product_stock の行が無い規格.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function findMissing(Connection $conn): array
+    {
+        return $conn->fetchAllAssociative(
+            'SELECT pc.id, pc.stock_unlimited FROM dtb_product_class pc
+              WHERE NOT EXISTS (SELECT 1 FROM dtb_product_stock ps WHERE ps.product_class_id = pc.id)
+              ORDER BY pc.id'
+        );
+    }
+
+    /**
+     * dtb_product_stock の行が重複している規格.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function findDuplicated(Connection $conn): array
+    {
+        return $conn->fetchAllAssociative(
+            'SELECT pc.id, pc.stock_unlimited FROM dtb_product_class pc
+              WHERE (SELECT COUNT(*) FROM dtb_product_stock ps WHERE ps.product_class_id = pc.id) > 1
+              ORDER BY pc.id'
+        );
+    }
+
+    /**
+     * 旧列と dtb_product_stock の値がずれている規格 (在庫無制限を除く). 重複行がある規格は除く.
+     *
+     * 旧列が存在することを前提とする.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function findLegacyMismatched(Connection $conn): array
+    {
+        return $conn->fetchAllAssociative(
+            'SELECT pc.id, pc.stock AS product_class_stock, ps.stock AS product_stock_stock
+               FROM dtb_product_class pc
+               JOIN dtb_product_stock ps ON ps.product_class_id = pc.id
+              WHERE pc.stock_unlimited = ?
+                AND (SELECT COUNT(*) FROM dtb_product_stock ps2 WHERE ps2.product_class_id = pc.id) = 1
+                AND (pc.stock <> ps.stock OR (pc.stock IS NULL AND ps.stock IS NOT NULL) OR (pc.stock IS NOT NULL AND ps.stock IS NULL))
+              ORDER BY pc.id',
+            [false],
+            ['boolean']
+        );
+    }
+
+    /**
+     * ドライバにより true / 1 / 't' のいずれかで返る真偽値を判定する.
+     */
+    private function isTrue(mixed $value): bool
+    {
+        return in_array($value, [true, 1, '1', 't', 'true'], true);
+    }
+
+    private function insertProductStock(Connection $conn, int $productClassId, ?string $stock): void
+    {
+        $now = new \DateTime();
+        $conn->insert('dtb_product_stock', [
+            'product_class_id' => $productClassId,
+            'creator_id' => null,
+            'stock' => $stock,
+            'create_date' => $now,
+            'update_date' => $now,
+            'discriminator_type' => 'productstock',
+        ], [
+            'create_date' => 'datetimetz',
+            'update_date' => 'datetimetz',
+        ]);
     }
 }
