@@ -164,8 +164,10 @@ docker compose exec -u www-data ec-cube bin/console cache:pool:clear --all    # 
   `ECCUBE_KEYSTORE_STRICT_PERMISSIONS=1`（鍵を 0700 / 0600 にする。既定は Web サーバーが読めるよう 0755 / 0644）、
   `ECCUBE_PERMISSION_LANES=1`（Docker イメージのエントリポイントがユーザーを分けるためのスイッチ）。
   `docker-compose.permission-lanes.yml` では設定済み。
-- 既定モードと分離モードを切り替えるときは `docker compose ... down -v` でレーン W のボリュームを作り直す
+- 既定モードと分離モードを切り替えるときはレーン W（`var` ボリューム）を作り直す
   （切り替え前の `www-data` の uid で作成されたディレクトリが残り、切り替え後の Web サーバーから書き込めなくなる）。
+  `down -v` は DB の `pg-database` ボリュームも削除するため使わず、`docker compose ... down` の後に
+  `docker volume rm "$(docker compose ... config --format json | jq -r '.volumes.var.name')"` で `var` だけを削除する。
 - この構成は CI でも起動して検証する（`.github/workflows/permission-lanes-test.yml`。Playwright は
   `permission-lanes-tests` project で `e2e/tests/permission-lanes.spec.ts` だけを実行し、HTTPS `4430` を使う）。
 

@@ -121,7 +121,7 @@ vendor/bin/phpunit tests/Eccube/Tests/Service/Permission tests/Eccube/Tests/Comm
 ```
 
 - 分離した構成の結合検証は CI ジョブ `permission-lanes-test`（`.github/workflows/permission-lanes-test.yml`）が行う。レーンの境界を両方向から、診断の判定、読み取り専用モードの応答、CLI からのプラグイン導入までを固定する。Web サーバーと CLI が別 uid で Apache（mod_php）経由でしか再現しない挙動（`PassEnv` に無い環境変数が Web 側にだけ届かない等）は単体テストでは検出できないため、書き込み先やレーン定義を変えたときはこのジョブを通す。
-- 既定モードと分離モードを切り替えるときは `docker compose ... down -v` でレーン W のボリュームを作り直す。切り替え前の `www-data` の uid で作られたディレクトリが残り、切り替え後の Web サーバーから書けなくなる。`html/upload/**` はホスト側でも `www-data` の uid 所有になるため、戻すときは `sudo chown -R $(id -u):$(id -g) html/upload`。
+- 既定モードと分離モードを切り替えるときはレーン W（`var` ボリューム）を作り直す。切り替え前の `www-data` の uid で作られたディレクトリが残り、切り替え後の Web サーバーから書けなくなる。`down -v` は `pg-database` も消して DB のデータを失うため使わず、`docker compose ... down` の後に `docker volume rm "$(docker compose ... config --format json | jq -r '.volumes.var.name')"` で `var` だけを削除する。`html/upload/**` はホスト側でも `www-data` の uid 所有になるため、戻すときは `sudo chown -R $(id -u):$(id -g) html/upload`。
 
 ---
 
