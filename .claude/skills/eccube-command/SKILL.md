@@ -1,6 +1,6 @@
 ---
 name: eccube-command
-description: EC-CUBE 4.4 のコンソールコマンド（Symfony Console・#[AsCommand]）を実装するときの規約。「コマンドを作って」「バッチを実装して」「cronで動かす処理を作って」「コンソールコマンドを追加して」などと言われたとき、または src/Eccube/Command・プラグインの Command 配下を作成・編集するときに使用する。
+description: EC-CUBE 4.4 のコンソールコマンド（Symfony Console・#[AsCommand]）を実装するときの規約。「コマンドを作って」「バッチを実装して」「cronで動かす処理を作って」「コンソールコマンドを追加して」などと言われたとき、またはコンソールコマンドを作成・編集するとき（コア・app/Customize・プラグインのいずれでも）に使用する。
 ---
 
 # Command 規約 — コンソールコマンド／バッチ（EC-CUBE 4.4）
@@ -252,19 +252,8 @@ final class ExampleApplyCommand extends Command
 
 ## よくある間違い
 
-整形・型・属性変換（`vendor/bin/rector` / `phpstan` / `php-cs-fixer`）が扱える範囲はここに挙げない。
-**ツールでは判断できない**観点だけ:
-
-- ❌ `execute()` に業務的な計算・判定・複数 Repository 横断処理を直書き → ✅ Service／Repository へ委譲し、コマンドは入出力と終了コードに徹する
-- ❌ コンストラクタで `parent::__construct()` を呼び忘れる → ✅ コマンドでは必須（呼ばないと実行時エラー）
-- ❌ サービス定義に手書きで `console.command` タグを足す → ✅ `#[AsCommand]` ＋ `autoconfigure` 任せ（手動登録不要）
-- ❌ `execute()` の戻り値を書かない／`void` にする → ✅ `int` を返す（`0` 正常 / `1` 失敗 / `2` 引数不正 / `3` 完了したが手動操作が必要）
-- ❌ キャッシュ削除に失敗しても `$io->error()` を出して `return 0` → ✅ `3`（`EXIT_MANUAL_ACTION_REQUIRED`）と必要な操作の案内を返す
-- ❌ 書き込み系を `new` / `edit` に分ける、`--dry-run` / `--format=json` が無い → ✅ `apply`（upsert・冪等）＋ `ContentCommandTrait`
-- ❌ 子プロセスの `bin/console` を cwd 無し・既定タイムアウトで実行 → ✅ `kernel.project_dir` を cwd に、`setTimeout(null)`
-- ❌ ループ内で毎回 `flush()` してバッチが遅い → ✅ バッチサイズごとにまとめて `flush()`、端数も最後に flush
-- ❌ 「Symfony Scheduler で定期実行」と推測で書く → ✅ コアに機構は無い。OS の cron から `bin/console` を叩く前提で冪等に作る
-- ❌ コマンド名を独自の命名で付ける → ✅ `eccube:` 接頭辞のコロン区切り（既存コマンドに倣う）
+このレイヤの「よくある間違い」は [`eccube-pre-impl`](../eccube-pre-impl/SKILL.md) の「コンソールコマンド」節に集約している。
+全レイヤの注意を 1 か所で読めるようにするため、ここには重複して置かない。
 
 ## 実行・確認方法
 

@@ -92,16 +92,8 @@ description: EC-CUBE 4.4 で Web サーバーと CLI の書き込み権限を分
 
 ## よくある間違い
 
-- ❌ リクエスト処理中に `app/template` / `html/user_data` / `.env` / `var/build` へ書く → ✅ CLI コマンド化し、管理画面は読み取り専用モードで代替コマンドを案内する
-- ❌ 実行時の一時ファイルを `kernel.cache_dir` や `var/` 直下に作る → ✅ `eccube_runtime_dir` 配下（レーン W）に置く
-- ❌ `cache:clear --no-warmup` を分離した構成で実行する → ✅ `eccube:cache:build`。コンテナが再生成されず次のリクエストで 500 になる
-- ❌ `eccube:plugin:*` の終了コード `0` で完了扱いにする → ✅ 続けて `eccube:cache:build`。`3` は「完了したが手動操作が必要」
-- ❌ `is_writable()` で Web サーバーから書けるかを判定する → ✅ 実行ユーザーの可否しか分からない。`PermissionDiagnostic` に任せる
-- ❌ `mkdir($dir, 0777)` / `umask(0000)` を書く → ✅ `0755`。umask は `ECCUBE_UMASK` で運用側が決める
-- ❌ 書き込み先を増やしたのに `PermissionRequirementProvider` へ登録しない → ✅ 登録しないパスは診断されない
-- ❌ `www-data` をコード・設定・テストに固定する → ✅ 環境ごとに異なる。所有者から実測し、テストは所有者 +1 等の相対値で書く
-- ❌ WARN だけの診断結果を「分離できている」と読む → ✅ `.web_server != null` と uid の不一致まで確認する
-- ❌ root で `bin/console` を実行して権限エラーを回避する → ✅ 対象レーンの所有者で実行する。root 所有のファイルは双方から書けなくなる
+このレイヤの「よくある間違い」は [`eccube-pre-impl`](../eccube-pre-impl/SKILL.md) の「権限レーン」節に集約している。
+全レイヤの注意を 1 か所で読めるようにするため、ここには重複して置かない。
 
 ## 実行・確認方法
 
