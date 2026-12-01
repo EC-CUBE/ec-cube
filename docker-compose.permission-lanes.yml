@@ -57,6 +57,9 @@ version: '3'
 #   docker compose ... down
 #   docker volume rm "$(docker compose ... config --format json | jq -r '.volumes.var.name')"
 #
+# 既定モードの SQLite (var/eccube.db) は var ボリュームにあるため, この手順で消える
+# (分離モードは SQLite を使わない)。残したいときは削除の前に退避すること。
+#
 # レーン W のディレクトリ (html/upload/**) はホスト側でも www-data の uid 所有になる。
 # 既定モードへ戻すときは所有者を元に戻すこと。
 #

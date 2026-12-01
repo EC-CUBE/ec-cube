@@ -168,6 +168,8 @@ docker compose exec -u www-data ec-cube bin/console cache:pool:clear --all    # 
   （切り替え前の `www-data` の uid で作成されたディレクトリが残り、切り替え後の Web サーバーから書き込めなくなる）。
   `down -v` は DB の `pg-database` ボリュームも削除するため使わず、`docker compose ... down` の後に
   `docker volume rm "$(docker compose ... config --format json | jq -r '.volumes.var.name')"` で `var` だけを削除する。
+  既定モードの SQLite（`var/eccube.db`）は `var` ボリュームにあるためこの手順で消える（分離モードは SQLite を使わない）。
+  残したいときは削除の前に退避する。
 - この構成は CI でも起動して検証する（`.github/workflows/permission-lanes-test.yml`。Playwright は
   `permission-lanes-tests` project で `e2e/tests/permission-lanes.spec.ts` だけを実行し、HTTPS `4430` を使う）。
 
