@@ -24,7 +24,7 @@ description: EC-CUBE 4.4 で Web サーバーと CLI の書き込み権限を分
 
 - **レーン定義の唯一の置き場所は `src/Eccube/Service/Permission/PermissionRequirementProvider.php`**。書き込み先を増やす・移すときは必ずここへ登録する。登録しないパスは `eccube:doctor:permissions` が診断しない。
 - パスは設定パラメータ（`eccube_runtime_dir` / `kernel.logs_dir` / `kernel.build_dir` / `kernel.cache_dir` / `eccube_theme_app_dir` / `eccube_save_image_dir` 等）から解決する。`var/...` のリテラルをコードに書かない。
-- 注意が要るもの: `app/PluginData` はプラグインが実行時に書く場合だけ、そのプラグインについて Web サーバーの書き込み権限が要る（登録上はレーン S の必須パス）。`app/proxy` は `ReloadSafeAttributeDriver` がプラグイン操作時に一時プロキシを書くため、プラグイン操作を CLI に寄せることが読み取り専用化の前提。`app/keystore` は秘密鍵がデプロイ成果物で、Web サーバーから書けると署名鍵の差し替えを許すためレーン S。ただし Web サーバーは**署名のために読む**必要があるので鍵は `0755` / `0644` で作る（`chgrp` できない環境があるため。所有者専用にするなら `ECCUBE_KEYSTORE_STRICT_PERMISSIONS=1`）。鍵は `eccube:keystore:generate` で事前配置し、実行時の自動生成は CLI を使えない環境向けのフォールバックとして残す。
+- 注意が要るもの: `app/PluginData` はプラグインが実行時に書く場合だけ、そのプラグインについて Web サーバーの書き込み権限が要る（登録上はレーン S の必須パス）。`app/proxy` は `ReloadSafeAttributeDriver` がプラグイン操作時に一時プロキシを書くため、プラグイン操作を CLI に寄せることが読み取り専用化の前提。`app/keystore` は秘密鍵がデプロイ成果物で、Web サーバーから書けると署名鍵の差し替えを許すためレーン S。ただし Web サーバーは**署名のために読む**必要があるので鍵は `0755` / `0644` で作る（`chgrp` できない環境があるため。所有者専用にするなら `ECCUBE_KEYSTORE_STRICT_PERMISSIONS=1`）。信頼できないローカルユーザーがプロジェクトのパスへ到達できる環境では既定のままだと鍵を読まれるため strict にし、Web サーバーから読めなければ `0644` へ戻さず所有者やアクセス設定のほうを直す。鍵は `eccube:keystore:generate` で事前配置し、実行時の自動生成は CLI を使えない環境向けのフォールバックとして残す。
 - 共有グループ（CLI ユーザーと Web サーバーを同じグループに入れて `g+w` で共有する）を前提にしない。セキュリティポリシーでグループを作れない環境があるため、再現環境も作らない。
 
 ## 実装規約 — 実行時にレーン S へ書き込まない

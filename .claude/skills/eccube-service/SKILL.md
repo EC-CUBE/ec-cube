@@ -70,7 +70,8 @@ class ExampleService
 - **順序は DB → ファイル、しかもトランザクションの中**。`EntityManager::wrapInTransaction()` の中で `persist` / `flush` してから
   `dumpFile()` する。ファイルの書き出しに失敗したら例外でロールバックし、**レコードだけが残る状態を作らない**
   （残ると参照先の無いテンプレートとして画面が「Unable to find template」で落ちる）。権限を分離した構成では
-  `app/template` への書き込みだけが失敗し得るので、この順序が効く。
+  `app/template` への書き込みだけが失敗し得るので、この順序が効く。ただしロールバックで戻るのは DB だけで、`dumpFile()` の成功後に
+  commit が失敗するとファイルだけが更新された状態は残り得る（保存処理には削除のような退避・復元は無い）。
 - **削除は退避 → DB 削除 → 退避ファイルの削除**（`TemplateRemovalTrait::removeTemplatesAround()`）。ファイルを先に消すと DB 削除の失敗で
   レコードだけが残り、後に消すとファイル削除の失敗でファイルだけが残る。同じディレクトリへ `.removing-<乱数>` で rename して退避し、
   失敗時は戻す。
