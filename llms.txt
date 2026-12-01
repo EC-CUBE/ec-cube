@@ -200,7 +200,8 @@ changes the exit code, so a CI check should also assert `.web_server != null` an
 Pick the user from the lane you are touching: lane S commands (`eccube:cache:build`,
 `eccube:page:apply`, `eccube:plugin:*`, `eccube:env:set`, `eccube:keystore:generate`) run as
 the CLI user; lane W maintenance (`cache:pool:clear --all`) runs as the web server user
-(`sudo -u www-data bin/console ...`). Run `eccube:cache:build` after any `eccube:plugin:*`
+(`sudo -u <web-server-user> bin/console ...`; `eccube:doctor:permissions` reports the web
+server uid). Run `eccube:cache:build` after any `eccube:plugin:*`
 command — a running process cannot rebuild its own compiled container. A separated setup runs
 with `APP_ENV=prod`; in `dev` the kernel rebuilds the container during requests and needs write
 access to `var/cache` and `var/build`.
@@ -223,7 +224,7 @@ CLI but not the web server, for instance — cannot be caught by unit tests. Tha
 `APP_ENV=prod`, whose session cookie uses `SameSite=None`, so the admin is unreachable over
 plain HTTP; the job talks to the self-signed HTTPS port (`4430`) instead. The operational
 guide (production permissions, deployment, upgrading from 4.3) is at
-https://doc4.ec-cube.net/permission .
+https://doc4.ec-cube.net/quickstart/permission .
 
 ### Content Management
 

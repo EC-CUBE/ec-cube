@@ -33,7 +33,9 @@ description: EC-CUBE 4.4 のコンソールコマンド（Symfony Console・#[As
     `CacheBuildCommand` / `EnvSetCommand` が定義）。キャッシュを削除できなかった・ビルドの再生成が別途要る・`.env.local.php` があって
     変更が反映されない、など。**必要な操作（`bin/console eccube:cache:build` 等）を `$io->warning()` で必ず添える。**
     `2` は `Command::INVALID` が使用済みのため避ける
-  - Symfony 標準の `cache:clear` 等に非ゼロを返させない。symfony/flex の auto-scripts が `composer install` を中断する
+  - `3` は EC-CUBE 独自コマンドだけが返す。Symfony 標準の `cache:clear` 等の終了コードを後処理（`RuntimeCachePoolClearListener` 等の
+    `console.terminate` リスナー）で `3` などへ書き換えない。手動操作の案内は警告の表示だけにする（symfony/flex の auto-scripts が
+    非ゼロで `composer install` を中断するため）。標準コマンド本体の失敗は Symfony の非ゼロ終了コードのまま伝播させる
 - **出力は `SymfonyStyle`** を使う（`$io->success()` / `$io->error()` / `$io->comment()` / `$io->title()` 等）。
   低レベルに `$output->writeln()` を使う実装もあるが、ユーザ向けメッセージは `SymfonyStyle` に寄せる。
 - **業務ロジックはコマンドに直書きしない**。Service／Repository／PurchaseFlow へ委譲し、コマンドは
@@ -176,7 +178,8 @@ CI・エージェントから扱えるよう、入出力と終了コードを機
   権限を分離した構成では Web サーバーのユーザーで実行したときだけ失敗するため、実行ユーザーの誤りを最初に疑わせる。
 - 反映にキャッシュの削除が要るものは `clearContentCache()` を最後に呼び、`false` なら `EXIT_MANUAL_ACTION_REQUIRED`（`3`）。
   削除できない理由と手順（`eccube:cache:build` / Web サーバーのユーザーで `cache:pool:clear`）はトレイトが案内する。
-- 分離した構成では**レーン W（`var/runtime` / `var/log`）へ CLI から書かない**。詳細は Skill `eccube-permission-lanes`。
+- 分離した構成では**レーン W（`var/runtime` / `var/log`）へ CLI ユーザーで書かない**。`cache:pool:clear --all` のようにレーン W を触る保守操作は
+  Web サーバーのユーザーで実行する。詳細は Skill `eccube-permission-lanes`。
 
 ```php
 #[AsCommand(name: 'eccube:example:apply', description: '...')]

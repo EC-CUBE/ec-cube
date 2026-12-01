@@ -114,7 +114,7 @@ bin/console eccube:install
 **分離は任意で、既定は分離しない構成。** レーンの判断基準・実行ユーザーの選び方・`eccube:doctor:permissions` の読み方・
 実行時にレーン S へ書かないための実装規約は Skill `eccube-permission-lanes`
 （[`.claude/skills/eccube-permission-lanes/SKILL.md`](./.claude/skills/eccube-permission-lanes/SKILL.md)）。
-本番のパーミッション設定・デプロイ・4.3 からの移行手順の正本は https://doc4.ec-cube.net/permission （ここには書かない）。
+本番のパーミッション設定・デプロイ・4.3 からの移行手順の正本は https://doc4.ec-cube.net/quickstart/permission （ここには書かない）。
 
 分離した状態を再現するには `docker-compose.permission-lanes.yml` を重ねる。
 

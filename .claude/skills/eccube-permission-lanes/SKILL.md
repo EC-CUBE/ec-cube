@@ -11,7 +11,7 @@ description: EC-CUBE 4.4 で Web サーバーと CLI の書き込み権限を分
 
 > 目的: Web サーバーに最小限の書き込み権限しか与えずに運用できる状態を**壊さない**こと。
 > 書き込み先の分類（レーン）を守り、レーン S へ書く操作は CLI に置き、Web サーバーのユーザー名を固定しない。
-> 運用手順（本番のパーミッション設定・デプロイ・4.3 からの移行）の正本は https://doc4.ec-cube.net/permission 。本 Skill は開発時の判断基準に絞る。
+> 運用手順（本番のパーミッション設定・デプロイ・4.3 からの移行）の正本は https://doc4.ec-cube.net/quickstart/permission 。本 Skill は開発時の判断基準に絞る。
 
 ## レーンの判断基準
 
@@ -19,12 +19,12 @@ description: EC-CUBE 4.4 で Web サーバーと CLI の書き込み権限を分
 
 | レーン | 所有者 | 対象（`PermissionRequirementProvider` の定義） |
 |---|---|---|
-| **W**（Web サーバー所有） | Web サーバー。CLI からは書かない | `var/runtime/{env}`（`eccube_runtime_dir`）・`var/log`・`var/sessions/{env}`・`html/upload/save_image`・`html/upload/temp_image`・`html/upload/refund_request/{save,temp}`・メンテナンスファイルの生成先（`ECCUBE_MAINTENANCE_FILE_PATH`） |
+| **W**（Web サーバー所有） | Web サーバー。CLI ユーザーでは書かない（`cache:pool:clear --all` 等の保守操作は Web サーバーのユーザーで実行する） | `var/runtime/{env}`（`eccube_runtime_dir`）・`var/log`・`var/sessions/{env}`・`html/upload/save_image`・`html/upload/temp_image`・`html/upload/refund_request/{save,temp}`・メンテナンスファイルの生成先（`ECCUBE_MAINTENANCE_FILE_PATH`） |
 | **S**（CLI ユーザー所有） | CLI（SSH ログインユーザー）。Web サーバーは**読み取りのみ** | `var`（自体）・`var/build/{env}`・`var/cache/{env}`・`app/template`・`html/user_data`・`app/Plugin`・`app/PluginData`・`app/proxy`・`html/plugin`・`vendor`・`composer.json`・`composer.lock`・`app/keystore`・`.env` |
 
 - **レーン定義の唯一の置き場所は `src/Eccube/Service/Permission/PermissionRequirementProvider.php`**。書き込み先を増やす・移すときは必ずここへ登録する。登録しないパスは `eccube:doctor:permissions` が診断しない。
 - パスは設定パラメータ（`eccube_runtime_dir` / `kernel.logs_dir` / `kernel.build_dir` / `kernel.cache_dir` / `eccube_theme_app_dir` / `eccube_save_image_dir` 等）から解決する。`var/...` のリテラルをコードに書かない。
-- 注意が要るもの: `app/PluginData` はプラグインが実行時に書く場合だけ Web サーバーの権限が要る（`optional`）。`app/proxy` は `ReloadSafeAttributeDriver` がプラグイン操作時に一時プロキシを書くため、プラグイン操作を CLI に寄せることが読み取り専用化の前提。`app/keystore` は秘密鍵がデプロイ成果物で、Web サーバーから書けると署名鍵の差し替えを許すためレーン S。ただし Web サーバーは**署名のために読む**必要があるので鍵は `0755` / `0644` で作る（`chgrp` できない環境があるため。所有者専用にするなら `ECCUBE_KEYSTORE_STRICT_PERMISSIONS=1`）。鍵は `eccube:keystore:generate` で事前配置し、実行時の自動生成は CLI を使えない環境向けのフォールバックとして残す。
+- 注意が要るもの: `app/PluginData` はプラグインが実行時に書く場合だけ、そのプラグインについて Web サーバーの書き込み権限が要る（登録上はレーン S の必須パス）。`app/proxy` は `ReloadSafeAttributeDriver` がプラグイン操作時に一時プロキシを書くため、プラグイン操作を CLI に寄せることが読み取り専用化の前提。`app/keystore` は秘密鍵がデプロイ成果物で、Web サーバーから書けると署名鍵の差し替えを許すためレーン S。ただし Web サーバーは**署名のために読む**必要があるので鍵は `0755` / `0644` で作る（`chgrp` できない環境があるため。所有者専用にするなら `ECCUBE_KEYSTORE_STRICT_PERMISSIONS=1`）。鍵は `eccube:keystore:generate` で事前配置し、実行時の自動生成は CLI を使えない環境向けのフォールバックとして残す。
 - 共有グループ（CLI ユーザーと Web サーバーを同じグループに入れて `g+w` で共有する）を前提にしない。セキュリティポリシーでグループを作れない環境があるため、再現環境も作らない。
 
 ## 実装規約 — 実行時にレーン S へ書き込まない
@@ -46,7 +46,7 @@ description: EC-CUBE 4.4 で Web サーバーと CLI の書き込み権限を分
 | 操作 | 実行ユーザー | 例 |
 |---|---|---|
 | レーン S を書く（ビルド生成・コンテンツ・プラグイン・`.env`・鍵） | CLI ユーザー | `bin/console eccube:cache:build` / `eccube:page:apply` / `eccube:plugin:install` / `eccube:env:set` / `eccube:keystore:generate` |
-| レーン W を書く（実行時キャッシュの削除） | Web サーバーのユーザー | `sudo -u www-data bin/console cache:pool:clear --all` |
+| レーン W を書く（実行時キャッシュの削除） | Web サーバーのユーザー | `sudo -u <Web サーバーのユーザー> bin/console cache:pool:clear --all`（`eccube:doctor:permissions` が表示する Web サーバーの uid から確認する） |
 
 - Docker の再現環境では `docker compose exec -u eccube`（レーン S）/ `-u www-data`（レーン W）で使い分ける（起動手順は AGENTS.md「権限を分離した環境」）。
 - **root で実行して乗り切らない。** 診断は uid 0 を常に可とみなすので通ってしまうが、root 所有で作られたファイルは以後どちらのユーザーからも書けなくなる。
@@ -58,7 +58,7 @@ description: EC-CUBE 4.4 で Web サーバーと CLI の書き込み権限を分
 
 ## `eccube:doctor:permissions` の読み方
 
-3 レーンの期待値と実際の所有者・パーミッションを突き合わせる。判定は **uid / gid / パーミッションビットからの推定**で、補助グループ・ACL・SELinux は考慮しない。
+2 レーンの期待値と実際の所有者・パーミッションを突き合わせる。判定は **uid / gid / パーミッションビットからの推定**で、補助グループ・ACL・SELinux は考慮しない。
 
 - 終了コード: `0` = NG なし / `1` = NG あり / `2` = オプション不正。**WARN は終了コードに影響しない。**
 - 機械可読は `--format=json`（`web_server` / `cli` / `summary.{ok,warn,ng}` / `findings[]`）。CI で「分離できている」を固定するときは NG 0 件に加えて **`.web_server != null` と `.cli.uid != .web_server.uid`** まで見る。セッションファイルが無いと Web サーバーの uid を特定できず全件 WARN・終了コード `0` で見かけ上成功する。
@@ -70,6 +70,7 @@ description: EC-CUBE 4.4 で Web サーバーと CLI の書き込み権限を分
 | NG `Web サーバーから書き込み可能です (想定: 読み取りのみ)` | レーン S を Web サーバーが書ける | 所有者を CLI ユーザーへ変え、group / other の `w` を落とす |
 | NG `任意のローカルユーザーから書き込めます` | レーン S が world-writable。Web サーバーの uid が不明でも NG | `ECCUBE_UMASK` を空にし、`chmod o-w` |
 | NG `Web サーバーから書き込めません` | レーン W を Web サーバーが書けない | 所有者を Web サーバーのユーザーへ |
+| NG `Web サーバーから読み取れません` | レーン S を Web サーバーが読めない（`ECCUBE_KEYSTORE_STRICT_PERMISSIONS=1` 等で絞りすぎ） | 読み取り（ディレクトリは `x` も）を Web サーバーへ許可する |
 | NG `Web サーバーから到達できません` | 祖先ディレクトリに `x` が無い（`/home/{user}` が `0700` 等）。ヒントに塞いでいる祖先のパスと権限が出る | 祖先へ `x` を付与するか所有者を変える |
 | NG `存在しません` | 必須パスが無い | 作成する（`optional` なパスは「未作成」で OK） |
 | WARN `Web サーバーは読み取りのみですが, 診断の実行ユーザーからも書き込めません` | レーン S の所有者が診断の実行ユーザーと違う | そのパスを書くコマンドは所有者のユーザーで実行する |
