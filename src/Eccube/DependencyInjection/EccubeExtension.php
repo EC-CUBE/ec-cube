@@ -13,15 +13,16 @@
 
 namespace Eccube\DependencyInjection;
 
+use Doctrine\Bundle\DoctrineBundle\ConnectionFactory;
+use Doctrine\Bundle\DoctrineBundle\DependencyInjection\DoctrineExtension;
 use Doctrine\DBAL\Connection;
-use Doctrine\DBAL\DriverManager;
-use Doctrine\DBAL\Tools\DsnParser;
 use Eccube\DependencyInjection\Resource\PluginStateResource;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Extension\PrependExtensionInterface;
+use Symfony\Component\DependencyInjection\ParameterBag\EnvPlaceholderParameterBag;
 use Symfony\Component\Finder\Finder;
 
 class EccubeExtension extends Extension implements PrependExtensionInterface
@@ -34,6 +35,13 @@ class EccubeExtension extends Extension implements PrependExtensionInterface
      * eccube_theme_app_dir はテーマの配置先の設定で, プラグインの上書き先は従来どおりこの値で固定する.
      */
     public const PLUGIN_TEMPLATE_OVERRIDE_DIR = 'app/template/plugin';
+
+    /**
+     * 有効なプラグインを判定できなかった理由を持つパラメータ (判定できた場合は null).
+     *
+     * @see EccubeExtension::reportPluginResolutionError()
+     */
+    public const PLUGIN_RESOLUTION_ERROR_PARAMETER = 'eccube.plugins.resolution_error';
 
     /**
      * Loads a specific configuration.
@@ -151,44 +159,41 @@ class EccubeExtension extends Extension implements PrependExtensionInterface
         // ファイル設置のみの場合は, 無効なプラグインとみなす.
         // DB接続後, 有効無効の判定を行う.
         $container->setParameter('eccube.plugins.disabled', $pluginDirs);
+        $container->setParameter(self::PLUGIN_RESOLUTION_ERROR_PARAMETER, null);
 
         // prependのタイミングではコンテナのインスタンスは利用できないため,
-        // 直接dbalのconnectionを生成し, dbアクセスを行う.
-        //
-        // DBAL 4 では DriverManager::getConnection() が 'url' パラメータを解析しなくなった
-        // (DBAL 3 までは url から driver/host/dbname 等を導出していた). url を渡しても無視され,
-        // doctrine.yaml の既定 driver (pdo_sqlite) のまま実 DB とは別の接続が張られてしまい,
-        // dtb_plugin を読めず「全プラグインが無効」と誤判定される. そのため DsnParser で
-        // DATABASE_URL を明示的に driver/host/dbname 等へ展開してから接続する.
-        // スキームマップは DoctrineBundle\ConnectionFactory::DEFAULT_SCHEME_MAP に合わせる.
-        $databaseUrl = (string) env('DATABASE_URL');
-        if ($databaseUrl === '') {
-            // DATABASE_URL 未設定 (インストール前や DB を要しない cache:warmup 等) では
-            // 有効プラグインを判定できない. DsnParser は空文字を driver 無しで解析するため,
-            // そのまま getConnection() に渡すと DriverRequired 例外で warmup が落ちる.
-            // ファイル設置のみ = 全プラグイン無効として早期 return する (従来の挙動を踏襲).
+        // doctrine.yaml の設定から, 実行時の Connection と同じ引数で接続を作る (createPluginConnection() 参照).
+        try {
+            $conn = $this->createPluginConnection($container);
+        } catch (\Throwable $e) {
+            $this->reportPluginResolutionError($container, $pluginDirs, sprintf('データベースの接続設定を読めません (%s: %s)', $e::class, $e->getMessage()));
+
             return;
         }
-        $dsnParser = new DsnParser([
-            'db2' => 'ibm_db2',
-            'mssql' => 'pdo_sqlsrv',
-            'mysql' => 'pdo_mysql',
-            'mysql2' => 'pdo_mysql',
-            'postgres' => 'pdo_pgsql',
-            'postgresql' => 'pdo_pgsql',
-            'pgsql' => 'pdo_pgsql',
-            'sqlite' => 'pdo_sqlite',
-            'sqlite3' => 'pdo_sqlite',
-        ]);
-        $params = $dsnParser->parse($databaseUrl);
-        $conn = DriverManager::getConnection($params);
 
+        if (null === $conn) {
+            // DATABASE_URL 未設定 (インストール前や DB を要しない cache:warmup 等) では
+            // 有効プラグインを判定できない. ファイル設置のみ = 全プラグイン無効とする (従来の挙動を踏襲).
+            // 接続先を設定していない状態は誤りではないため記録しない (インストール画面の操作のたびに警告が出る).
+            return;
+        }
+
+        try {
+            $conn->executeQuery('select 1');
+        } catch (\Throwable $e) {
+            $this->reportPluginResolutionError($container, $pluginDirs, sprintf('データベースへ接続できません (%s: %s)', $e::class, $e->getMessage()));
+
+            return;
+        }
+
+        // dtb_plugin が無いのはインストール前で, 全プラグイン無効が正しい
         if (!$this->isConnected($conn)) {
             return;
         }
 
         $stmt = $conn->executeQuery('select * from dtb_plugin');
         $plugins = $stmt->fetchAllAssociative();
+        $conn->close();
 
         // dtb_plugin の内容をコンテナの鮮度判定に含める.
         // これが無いと、プラグインを有効化・無効化してもコンテナが作り直されず、
@@ -216,6 +221,70 @@ class EccubeExtension extends Extension implements PrependExtensionInterface
         $pluginDir = $container->getParameter('kernel.project_dir').'/app/Plugin';
         $this->configureTwigPaths($container, $enabled, $pluginDir);
         $this->configureTranslations($container, $enabled, $pluginDir);
+    }
+
+    /**
+     * 有効なプラグインの判定に使う接続を, doctrine.yaml の設定 (doctrine.dbal) から作る.
+     *
+     * 判定はコンテナのコンパイル中 (prepend) に行うため, doctrine.dbal.default_connection のサービスは使えない.
+     * 代わりに, 判定専用の ContainerBuilder で DoctrineExtension を読み込み, 実行時の Connection に渡る引数
+     * (URL の解析・ドライバ・server_version・charset・ドライバオプション等) をそのまま使う.
+     * DATABASE_URL を直接読んで接続を組み立てると, doctrine.yaml の設定や DBAL の URL の扱いとずれ,
+     * 実行時には接続できる DB を判定時だけ読めず「全プラグインが無効」と固定されることがある.
+     *
+     * DATABASE_URL が未設定 (空) の場合は null を返す.
+     *
+     * @throws \Throwable 設定を読めない場合
+     */
+    private function createPluginConnection(ContainerBuilder $container): ?Connection
+    {
+        $configs = array_values(array_filter(array_map(
+            static fn (array $config): array => array_intersect_key($config, ['dbal' => true]),
+            $container->getExtensionConfig('doctrine')
+        )));
+        if ([] === $configs) {
+            return null;
+        }
+
+        $builder = new ContainerBuilder(new EnvPlaceholderParameterBag($container->getParameterBag()->all()));
+        $configs = $builder->getParameterBag()->resolveValue($configs);
+        (new DoctrineExtension())->load($configs, $builder);
+
+        $connectionName = $builder->getParameter('doctrine.default_connection');
+        $definition = $builder->getDefinition(sprintf('doctrine.dbal.%s_connection', $connectionName));
+        /** @var array<string, mixed> $params */
+        $params = $builder->resolveEnvPlaceholders($definition->getArgument(0), true);
+        /** @var array<string, string> $mappingTypes */
+        $mappingTypes = $builder->resolveEnvPlaceholders($definition->getArgument(3), true);
+
+        if (array_key_exists('url', $params) && '' === (string) $params['url']) {
+            return null;
+        }
+
+        return (new ConnectionFactory())->createConnection($params, null, null, $mappingTypes);
+    }
+
+    /**
+     * 有効なプラグインを判定できなかったことを記録する.
+     *
+     * 判定できない場合は全プラグイン無効としてコンテナがコンパイルされ, 作り直すまでその状態が続く.
+     * dtb_plugin では有効なのに画面では無効になるため, Kernel::boot() で警告をログへ出せるよう
+     * パラメータへ残す. 設置済みのプラグインが無ければ失うものが無いため記録しない.
+     *
+     * @param list<string> $pluginDirs
+     */
+    private function reportPluginResolutionError(ContainerBuilder $container, array $pluginDirs, string $reason): void
+    {
+        if ([] === $pluginDirs) {
+            return;
+        }
+
+        $container->setParameter(self::PLUGIN_RESOLUTION_ERROR_PARAMETER, sprintf(
+            '%s のため, 有効なプラグインを判定できませんでした. 設置済みのプラグイン (%s) はすべて無効として扱われます.'
+            .' データベースへ接続できる状態で bin/console eccube:cache:build を実行し, コンテナを作り直してください.',
+            $reason,
+            implode(', ', $pluginDirs)
+        ));
     }
 
     /**
