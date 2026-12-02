@@ -171,8 +171,8 @@ docker compose exec -u www-data ec-cube bin/console cache:pool:clear --all    # 
 - この構成は CI でも起動して検証する（`.github/workflows/permission-lanes-test.yml`。Playwright は
   `permission-lanes-tests` project で `e2e/tests/permission-lanes.spec.ts` だけを実行し、HTTPS `4430` を使う）。
 
-分離した構成でレーン S を書き換える導線は下記の CLI。`apply` / `put` は upsert で冪等。いずれも `--dry-run` / `--format=json` に対応し、
-`--body=-` で標準入力から本文を読み込む。
+分離した構成でレーン S を書き換える導線は下記の CLI。`apply` / `put` は upsert で冪等。`--dry-run` / `--format=json` に対応し、
+`--body=-` で標準入力から本文を読み込む。`eccube:plugin:*` はどちらのオプションも持たない。
 
 | 対象 | サブコマンド | 書き込み先 |
 |---|---|---|
@@ -295,7 +295,7 @@ twig のフォールバック等）はリクエスト処理中に生成される
 ```bash
 bin/console eccube:cache:build   # var/build を再生成（テンプレートの事前コンパイルを含む）。デプロイ後・プラグイン操作後にも実行する
 bin/console cache:pool:clear --all   # 実行時キャッシュ（cache pool）を削除
-bin/console cache:clear          # 従来どおり全体を削除（build と cache の双方に書き込み権限が必要。--no-warmup は付けない）
+bin/console cache:clear          # 従来どおり全体を削除（build と cache の双方に書き込み権限が必要。--no-warmup は付けない。prod は後で eccube:cache:build を実行する）
 
 # スキーマは Entity 属性が源泉。アップデートは 2 段構え:
 bin/console doctrine:schema:update --dump-sql        # 属性差分の SQL プレビュー

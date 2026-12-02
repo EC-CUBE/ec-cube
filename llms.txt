@@ -166,7 +166,7 @@ HTMLPurifier) are produced by the CLI and only read while serving requests, wher
 ```bash
 bin/console eccube:cache:build      # Rebuild var/build (includes template precompilation)
 bin/console cache:pool:clear --all  # Clear the runtime cache pools
-bin/console cache:clear             # Clear everything (needs write access to build and cache)
+bin/console cache:clear             # Clear everything (needs write access to build and cache; in prod, run eccube:cache:build afterwards)
 ```
 
 In production the compiled container and the precompiled templates live in `var/build/{env}`

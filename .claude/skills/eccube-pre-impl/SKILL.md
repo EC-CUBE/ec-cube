@@ -71,7 +71,7 @@ description: 新規機能の設計・実装を始める直前のチェックリ�
 - ❌ `flush()` を確定として扱う → ✅ `TransactionListener` が 1 リクエスト＝1 トランザクションで包み、コミットは `kernel.terminate`。`flush` は SQL 発行のみ
 - ❌ `if` の下のロックを「条件付きだからほぼ通らない」と読む → ✅ 条件に使うプロパティが永続化されているか確かめる。非永続（transient）なら DB 読み込み直後は常に `null` で、その分岐は毎回実行される
 - ❌ 既存サービスを `#[AsDecorator]` で包む（コアに用例が無く作法が不一致）→ ✅ `services.yaml` で `decorates` ＋ `$inner: '@.inner'` 委譲にする
-- ❌ DB を commit してからテンプレートを `dumpFile()` する → ✅ トランザクションの中で DB → ファイルの順。失敗はロールバック
+- ❌ DB を commit してからテンプレートを `dumpFile()` する → ✅ トランザクションの中で DB → ファイルの順。書き出しの失敗は DB ごと戻るが、書き出し後の commit 失敗ではファイルが残る
 - ❌ テンプレートを無条件に `dumpFile()` する → ✅ 本文が同じなら書かない（`app/template` の写しが upstream の修正を隠す）
 - ❌ 管理画面と CLI で検証や書き出しを別々に実装する → ✅ 同じ `*ContentService` を通し、検証は FormType の submit で行う
 
@@ -258,7 +258,7 @@ description: 新規機能の設計・実装を始める直前のチェックリ�
 - ❌ サービス定義に手書きで `console.command` タグを足す → ✅ `#[AsCommand]` ＋ `autoconfigure` 任せ（手動登録不要）
 - ❌ `execute()` の戻り値を書かない／`void` にする → ✅ `int` を返す（`0` 正常 / `1` 失敗 / `2` 引数不正 / `3` 完了したが手動操作が必要）
 - ❌ キャッシュ削除に失敗しても `$io->error()` を出して `return 0` → ✅ `3`（`EXIT_MANUAL_ACTION_REQUIRED`）と必要な操作の案内を返す
-- ❌ 書き込み系を `new` / `edit` に分ける、`--dry-run` / `--format=json` が無い → ✅ `apply`（upsert・冪等）＋ `ContentCommandTrait`
+- ❌ コンテンツの書き込みを `new`/`edit` に分ける・`--dry-run`/`--format=json` が無い → ✅ `apply`（upsert）＋ `ContentCommandTrait`（鍵の差し替え等は別の契約）
 - ❌ ループ内で毎回 `flush()` してバッチが遅い → ✅ バッチサイズごとにまとめて `flush()`、端数も最後に flush
 - ❌ 「Symfony Scheduler で定期実行」と推測で書く → ✅ コアに機構は無い。OS の cron から `bin/console` を叩く前提で冪等に作る
 - ❌ コマンド名を独自の命名で付ける → ✅ `eccube:` 接頭辞のコロン区切り（既存コマンドに倣う）

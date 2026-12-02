@@ -104,7 +104,7 @@ QA ツール（PHPUnit / PHPStan / PHP-CS-Fixer）の実行方法は AGENTS.md�
 ```bash
 bin/console lint:twig src/Eccube/Resource/template/   # Twig 構文チェック
 bin/console eccube:cache:build                         # prod: テンプレートを事前コンパイルし直す（var/build/{env}/twig）
-bin/console cache:clear                                # 従来どおり全体を削除（build と cache の双方に書き込み権限が必要）
+bin/console cache:clear                                # 従来どおり全体を削除（build と cache の双方に書き込み権限が必要。prod は後で eccube:cache:build を実行する）
 ```
 
 - コンパイル済みテンプレートの置き場所は環境で異なる。**dev** は `auto_reload` が有効で `var/runtime/{env}/twig` に単層、
