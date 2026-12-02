@@ -53,6 +53,11 @@ class PageContentService
      */
     private const TWIG_NAMESPACE_PREFIX = '@';
 
+    /**
+     * ユーザーが作成したページの twig の名前空間 (app/config/eccube/packages/twig.yaml).
+     */
+    private const USER_DATA_NAMESPACE = 'user_data';
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly PageRepository $pageRepository,
@@ -215,6 +220,39 @@ class PageContentService
         return false;
     }
 
+    /**
+     * twig のローダに登録された名前空間の探索先を, 登録順にたどってテンプレートのファイルを探す.
+     *
+     * FilesystemLoader::findTemplate() と同じ順で探すが, 結果をローダのキャッシュに残さない.
+     * 上位ディレクトリへ抜ける名前は, ローダと同じく解決しない.
+     */
+    private function findInNamespacePaths(string $namespace, string $name): ?string
+    {
+        if (str_contains($name, "\0") || preg_match('#(?:^|[/\\\\])\.\.(?:[/\\\\]|$)#', $name)) {
+            return null;
+        }
+
+        $loaders = [$this->twig->getLoader()];
+        while ([] !== $loaders) {
+            $loader = array_shift($loaders);
+            if ($loader instanceof ChainLoader) {
+                array_push($loaders, ...$loader->getLoaders());
+                continue;
+            }
+            if (!$loader instanceof FilesystemLoader || !in_array($namespace, $loader->getNamespaces(), true)) {
+                continue;
+            }
+            foreach ($loader->getPaths($namespace) as $dir) {
+                $path = rtrim($dir, '/\\').'/'.ltrim($name, '/\\');
+                if (is_file($path)) {
+                    return $path;
+                }
+            }
+        }
+
+        return null;
+    }
+
     private static function normalizeDir(string $dir): string
     {
         $real = realpath($dir);
@@ -269,12 +307,16 @@ class PageContentService
             return (string) file_get_contents($filePath);
         }
 
-        // ユーザーが作成したページは, twig の @user_data 名前空間が書き込み先と同じ
-        // ディレクトリを指すため, ローダへ問い合わせても上の is_file() 以上には見つからない.
-        // 見つからなかった問い合わせは FilesystemLoader::$errorCache に残り, 同じプロセスで
-        // 書き出した直後のテンプレートを読めなくするので, 問い合わせ自体を行わない.
+        // ユーザーが作成したページは, フロント (UserDataController) と同じく @user_data 名前空間の
+        // 探索先を順に見る. 標準では書き込み先と同じディレクトリだけだが, 探索先を追加した環境では
+        // そちらにある本文をフロントが表示するため, 編集画面にも同じものを出す.
+        // ローダへの問い合わせ (getSourceContext / exists) は, 見つからなかった結果が
+        // FilesystemLoader::$errorCache に残り, 同じプロセスで書き出した直後のテンプレートを
+        // 読めなくするため, 登録されたパスを直接たどる.
         if ($this->isUserDataPage($Page)) {
-            return null;
+            $path = $this->findInNamespacePaths(self::USER_DATA_NAMESPACE, $Page->getFileName().'.twig');
+
+            return null === $path ? null : (string) file_get_contents($path);
         }
 
         try {
