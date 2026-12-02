@@ -13,8 +13,6 @@
 
 namespace Eccube\DependencyInjection;
 
-use Doctrine\Bundle\DoctrineBundle\ConnectionFactory;
-use Doctrine\Bundle\DoctrineBundle\DependencyInjection\DoctrineExtension;
 use Doctrine\DBAL\Connection;
 use Eccube\DependencyInjection\Resource\PluginStateResource;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
@@ -22,7 +20,6 @@ use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Extension\PrependExtensionInterface;
-use Symfony\Component\DependencyInjection\ParameterBag\EnvPlaceholderParameterBag;
 use Symfony\Component\Finder\Finder;
 
 class EccubeExtension extends Extension implements PrependExtensionInterface
@@ -162,16 +159,17 @@ class EccubeExtension extends Extension implements PrependExtensionInterface
         $container->setParameter(self::PLUGIN_RESOLUTION_ERROR_PARAMETER, null);
 
         // prependのタイミングではコンテナのインスタンスは利用できないため,
-        // doctrine.yaml の設定から, 実行時の Connection と同じ引数で接続を作る (createPluginConnection() 参照).
+        // doctrine.yaml の設定から, 実行時の Connection と同じ引数で接続を作る (PluginDatabaseConnection 参照).
         try {
-            $conn = $this->createPluginConnection($container);
+            $connection = PluginDatabaseConnection::fromContainer($container);
+            $conn = $connection?->connect();
         } catch (\Throwable $e) {
             $this->reportPluginResolutionError($container, $pluginDirs, sprintf('データベースの接続設定を読めません (%s: %s)', $e::class, $e->getMessage()));
 
             return;
         }
 
-        if (null === $conn) {
+        if (null === $connection || null === $conn) {
             // DATABASE_URL 未設定 (インストール前や DB を要しない cache:warmup 等) では
             // 有効プラグインを判定できない. ファイル設置のみ = 全プラグイン無効とする (従来の挙動を踏襲).
             // 接続先を設定していない状態は誤りではないため記録しない (インストール画面の操作のたびに警告が出る).
@@ -198,7 +196,8 @@ class EccubeExtension extends Extension implements PrependExtensionInterface
         // dtb_plugin の内容をコンテナの鮮度判定に含める.
         // これが無いと、プラグインを有効化・無効化してもコンテナが作り直されず、
         // 下で決める eccube.plugins.enabled が DB と食い違ったまま使われる.
-        $container->addResource(new PluginStateResource(PluginStateResource::toState($plugins)));
+        // 鮮度の判定でも同じ作り方で接続する (判定と別の DB を読むと, 起動のたびに作り直しになる)
+        $container->addResource(new PluginStateResource(PluginStateResource::toState($plugins), $connection));
 
         $enabled = [];
         foreach ($plugins as $plugin) {
@@ -221,47 +220,6 @@ class EccubeExtension extends Extension implements PrependExtensionInterface
         $pluginDir = $container->getParameter('kernel.project_dir').'/app/Plugin';
         $this->configureTwigPaths($container, $enabled, $pluginDir);
         $this->configureTranslations($container, $enabled, $pluginDir);
-    }
-
-    /**
-     * 有効なプラグインの判定に使う接続を, doctrine.yaml の設定 (doctrine.dbal) から作る.
-     *
-     * 判定はコンテナのコンパイル中 (prepend) に行うため, doctrine.dbal.default_connection のサービスは使えない.
-     * 代わりに, 判定専用の ContainerBuilder で DoctrineExtension を読み込み, 実行時の Connection に渡る引数
-     * (URL の解析・ドライバ・server_version・charset・ドライバオプション等) をそのまま使う.
-     * DATABASE_URL を直接読んで接続を組み立てると, doctrine.yaml の設定や DBAL の URL の扱いとずれ,
-     * 実行時には接続できる DB を判定時だけ読めず「全プラグインが無効」と固定されることがある.
-     *
-     * DATABASE_URL が未設定 (空) の場合は null を返す.
-     *
-     * @throws \Throwable 設定を読めない場合
-     */
-    private function createPluginConnection(ContainerBuilder $container): ?Connection
-    {
-        $configs = array_values(array_filter(array_map(
-            static fn (array $config): array => array_intersect_key($config, ['dbal' => true]),
-            $container->getExtensionConfig('doctrine')
-        )));
-        if ([] === $configs) {
-            return null;
-        }
-
-        $builder = new ContainerBuilder(new EnvPlaceholderParameterBag($container->getParameterBag()->all()));
-        $configs = $builder->getParameterBag()->resolveValue($configs);
-        (new DoctrineExtension())->load($configs, $builder);
-
-        $connectionName = $builder->getParameter('doctrine.default_connection');
-        $definition = $builder->getDefinition(sprintf('doctrine.dbal.%s_connection', $connectionName));
-        /** @var array<string, mixed> $params */
-        $params = $builder->resolveEnvPlaceholders($definition->getArgument(0), true);
-        /** @var array<string, string> $mappingTypes */
-        $mappingTypes = $builder->resolveEnvPlaceholders($definition->getArgument(3), true);
-
-        if (array_key_exists('url', $params) && '' === (string) $params['url']) {
-            return null;
-        }
-
-        return (new ConnectionFactory())->createConnection($params, null, null, $mappingTypes);
     }
 
     /**
