@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "e5c5ea6c7c3707073ac310eb87db002a",
+    "content-hash": "9bde92bc8d511a564ee20897036d9272",
     "packages": [
         {
             "name": "carbonphp/carbon-doctrine-types",
@@ -3515,21 +3515,20 @@
         },
         {
             "name": "nanasess/bcmath-polyfill",
-            "version": "1.2.0",
+            "version": "2.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nanasess/bcmath-polyfill.git",
-                "reference": "fa21e79b3ddbb69dca8ec6b60febbfa93c68ac2a"
+                "reference": "9026a0af4655220058a2dff294446ec3b7182e6a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nanasess/bcmath-polyfill/zipball/fa21e79b3ddbb69dca8ec6b60febbfa93c68ac2a",
-                "reference": "fa21e79b3ddbb69dca8ec6b60febbfa93c68ac2a",
+                "url": "https://api.github.com/repos/nanasess/bcmath-polyfill/zipball/9026a0af4655220058a2dff294446ec3b7182e6a",
+                "reference": "9026a0af4655220058a2dff294446ec3b7182e6a",
                 "shasum": ""
             },
             "require": {
-                "php": ">=8.1",
-                "phpseclib/phpseclib": "^3.0 || ^4.0"
+                "php": ">=8.1"
             },
             "provide": {
                 "ext-bcmath": "8.1.0"
@@ -3541,12 +3540,12 @@
                 "rector/rector": "^2.1"
             },
             "suggest": {
-                "ext-gmp": "Will enable faster math operations"
+                "ext-gmp": "Will enable faster math operations",
+                "ext-openssl": "Will enable faster bcpowmod() for large numbers without ext-gmp"
             },
             "type": "library",
             "autoload": {
                 "files": [
-                    "lib/BigInteger.php",
                     "lib/bcmath.php",
                     "lib/RoundingMode.php"
                 ],
@@ -3583,7 +3582,7 @@
                 "issues": "https://github.com/nanasess/bcmath-polyfill/issues",
                 "source": "https://github.com/nanasess/bcmath-polyfill"
             },
-            "time": "2026-09-15T01:51:46+00:00"
+            "time": "2026-11-30T07:27:24+00:00"
         },
         {
             "name": "nesbot/carbon",
