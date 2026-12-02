@@ -15,16 +15,28 @@ declare(strict_types=1);
 
 namespace Eccube\Tests\Command\Content;
 
+use Doctrine\ORM\EntityManagerInterface;
 use Eccube\Command\Content\ContentsExportCommand;
 use Eccube\Command\Content\ContentsImportCommand;
+use Eccube\Common\EccubeConfig;
 use Eccube\Entity\Block;
 use Eccube\Entity\Layout;
 use Eccube\Entity\Master\DeviceType;
 use Eccube\Entity\Page;
+use Eccube\Repository\BlockRepository;
+use Eccube\Repository\LayoutRepository;
+use Eccube\Repository\MailTemplateRepository;
+use Eccube\Repository\Master\DeviceTypeRepository;
+use Eccube\Repository\PageRepository;
 use Eccube\Service\Content\BlockContentService;
 use Eccube\Service\Content\ContentsArchive;
+use Eccube\Service\Content\ContentsImporter;
+use Eccube\Service\Content\MailTemplateContentService;
 use Eccube\Service\Content\PageContentService;
+use Eccube\Service\Content\UserDataFileService;
 use Eccube\Tests\EccubeTestCase;
+use Eccube\Tests\TwigNamespacePathTrait;
+use Eccube\Util\CacheUtil;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\Filesystem\Filesystem;
@@ -39,6 +51,8 @@ use Symfony\Component\Yaml\Yaml;
  */
 final class ContentsCommandTest extends EccubeTestCase
 {
+    use TwigNamespacePathTrait;
+
     private ?PageContentService $pageContentService = null;
 
     private ?BlockContentService $blockContentService = null;
@@ -193,6 +207,58 @@ final class ContentsCommandTest extends EccubeTestCase
         $this->assertSame(1, $tester->getStatusCode());
         $this->assertStringContainsString('route が不正です', $tester->getDisplay());
         $this->assertFileDoesNotExist($this->eccubeConfig->get('kernel.project_dir').'/evil.twig');
+    }
+
+    /**
+     * 上書き用テンプレートをコミットしてから取り込む運用では, ページの内容が変わらなくても (unchanged),
+     * 上書き用ディレクトリが twig に登録されるまでフロントへ反映されない.
+     * eccube:page:apply と同じく, 終了コード 3 と eccube:cache:build の案内を返す.
+     */
+    public function testImportReportsContainerRebuildForPluginOverrideTemplate(): void
+    {
+        $code = 'Rebuild'.bin2hex(random_bytes(4));
+        $namespaceDir = $this->pluginOverrideDir().'/'.$code;
+        $Page = (new Page())
+            ->setName('プラグインのページ')
+            ->setUrl((string) $this->route)
+            ->setFileName('@'.$code.'/'.$this->route)
+            ->setEditType(Page::EDIT_TYPE_DEFAULT);
+        $this->entityManager->persist($Page);
+        $this->entityManager->flush();
+
+        $this->export();
+        // コンテナを構築した後に, 上書き用テンプレートを配置する (まだ twig に登録されていない)
+        $this->filesystem->dumpFile($namespaceDir.'/'.$this->route.'.twig', 'override');
+
+        try {
+            foreach (['cache clear' => [], '--no-cache-clear' => ['--no-cache-clear' => true]] as $case => $options) {
+                $tester = new CommandTester($this->createImportCommandWithEnabledPlugins($code));
+                $tester->execute(['--from' => $this->dir, '--only' => 'pages'] + $options);
+
+                $this->assertSame(3, $tester->getStatusCode(), $case.': '.$tester->getDisplay());
+                $this->assertStringContainsString('eccube:cache:build', $tester->getDisplay(), $case);
+            }
+
+            $tester = new CommandTester($this->createImportCommandWithEnabledPlugins($code));
+            $tester->execute(['--from' => $this->dir, '--only' => 'pages', '--format' => 'json'], ['capture_stderr_separately' => true]);
+            $this->assertSame(3, $tester->getStatusCode());
+            $decoded = json_decode($tester->getDisplay(), true);
+            $this->assertIsArray($decoded, '標準出力は JSON として読める');
+            $rows = array_values(array_filter(
+                $decoded['results'],
+                fn (array $r): bool => $r['identifier'] === $this->route
+            ));
+            $this->assertTrue($rows[0]['container_rebuild_required']);
+            $this->assertStringContainsString('eccube:cache:build', $tester->getErrorOutput());
+
+            // コンテナを作り直した後の状態
+            $this->registerTwigNamespacePath($code, $namespaceDir);
+            $tester = new CommandTester($this->createImportCommandWithEnabledPlugins($code));
+            $tester->execute(['--from' => $this->dir, '--only' => 'pages', '--no-cache-clear' => true]);
+            $this->assertSame(0, $tester->getStatusCode(), $tester->getDisplay());
+        } finally {
+            $this->filesystem->remove($namespaceDir);
+        }
     }
 
     public function testImportResolvesLayoutByName(): void
@@ -378,6 +444,31 @@ final class ContentsCommandTest extends EccubeTestCase
         $tester->execute($input + ['--to' => $this->dir]);
 
         return $tester;
+    }
+
+    /**
+     * $codes を有効なプラグインとして扱う eccube:contents:import を作る (TwigNamespacePathTrait 参照).
+     */
+    private function createImportCommandWithEnabledPlugins(string ...$codes): ContentsImportCommand
+    {
+        $container = self::getContainer();
+        $command = new ContentsImportCommand(new ContentsImporter(
+            $container->get(EntityManagerInterface::class),
+            $this->createPageContentServiceWithEnabledPlugins(...$codes),
+            $container->get(BlockContentService::class),
+            $container->get(MailTemplateContentService::class),
+            $container->get(UserDataFileService::class),
+            $container->get(PageRepository::class),
+            $container->get(BlockRepository::class),
+            $container->get(MailTemplateRepository::class),
+            $container->get(LayoutRepository::class),
+            $container->get(DeviceTypeRepository::class),
+            $container->get(EccubeConfig::class),
+        ));
+        $command->setCacheUtil($container->get(CacheUtil::class));
+        $command->setEccubeConfig($this->eccubeConfig);
+
+        return $command;
     }
 
     /**
