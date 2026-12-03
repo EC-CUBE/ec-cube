@@ -297,14 +297,12 @@ EOT
         $this->assertSame($expected, $method->invoke($this->entityProxyService, $path, $projectDir));
     }
 
-    public static function provide_remove_project_dir_prefix_patterns(): array
+    public static function provide_remove_project_dir_prefix_patterns(): iterable
     {
-        return [
-            'ディレクトリ名がパスの途中にも現れる (/src)' => ['/src/src/Eccube/Entity/Product.php', '/src', '/src/Eccube/Entity/Product.php'],
-            'ディレクトリ名がパスの途中にも現れる (/app)' => ['/app/app/Customize/Entity/Foo.php', '/app', '/app/Customize/Entity/Foo.php'],
-            '通常のディレクトリ' => ['/var/www/html/src/Eccube/Entity/Product.php', '/var/www/html', '/src/Eccube/Entity/Product.php'],
-            'プロジェクトディレクトリの外のパスはそのまま' => ['/other/src/Eccube/Entity/Product.php', '/var/www/html', '/other/src/Eccube/Entity/Product.php'],
-        ];
+        yield 'ディレクトリ名がパスの途中にも現れる (/src)' => ['/src/src/Eccube/Entity/Product.php', '/src', '/src/Eccube/Entity/Product.php'];
+        yield 'ディレクトリ名がパスの途中にも現れる (/app)' => ['/app/app/Customize/Entity/Foo.php', '/app', '/app/Customize/Entity/Foo.php'];
+        yield '通常のディレクトリ' => ['/var/www/html/src/Eccube/Entity/Product.php', '/var/www/html', '/src/Eccube/Entity/Product.php'];
+        yield 'プロジェクトディレクトリの外のパスはそのまま' => ['/other/src/Eccube/Entity/Product.php', '/var/www/html', '/other/src/Eccube/Entity/Product.php'];
     }
 }
 
