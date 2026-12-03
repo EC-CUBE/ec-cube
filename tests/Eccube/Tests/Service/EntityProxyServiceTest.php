@@ -22,6 +22,7 @@ use Eccube\Tests\EccubeTestCase;
 use PhpCsFixer\Tokenizer\CT;
 use PhpCsFixer\Tokenizer\Token;
 use PhpCsFixer\Tokenizer\Tokens;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Finder\Finder;
 
@@ -283,6 +284,25 @@ EOT
         ];
 
         $this->assertNotNull($entityTokens->findSequence($traitTokens), 'PointTraitが残るはず');
+    }
+
+    /**
+     * プロジェクトディレクトリが `/src` や `/app` のようにパスの途中にも現れる名前でも、先頭の 1 つだけを取り除く.
+     */
+    #[DataProvider(methodName: 'provide_remove_project_dir_prefix_patterns')]
+    public function testRemoveProjectDirPrefix(string $path, string $projectDir, string $expected)
+    {
+        $method = new \ReflectionMethod(EntityProxyService::class, 'removeProjectDirPrefix');
+
+        $this->assertSame($expected, $method->invoke($this->entityProxyService, $path, $projectDir));
+    }
+
+    public static function provide_remove_project_dir_prefix_patterns(): iterable
+    {
+        yield 'ディレクトリ名がパスの途中にも現れる (/src)' => ['/src/src/Eccube/Entity/Product.php', '/src', '/src/Eccube/Entity/Product.php'];
+        yield 'ディレクトリ名がパスの途中にも現れる (/app)' => ['/app/app/Customize/Entity/Foo.php', '/app', '/app/Customize/Entity/Foo.php'];
+        yield '通常のディレクトリ' => ['/var/www/html/src/Eccube/Entity/Product.php', '/var/www/html', '/src/Eccube/Entity/Product.php'];
+        yield 'プロジェクトディレクトリの外のパスはそのまま' => ['/other/src/Eccube/Entity/Product.php', '/var/www/html', '/other/src/Eccube/Entity/Product.php'];
     }
 }
 
