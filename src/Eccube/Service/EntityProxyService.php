@@ -80,12 +80,12 @@ class EntityProxyService
             $projectDir = str_replace('\\', '/', $this->eccubeConfig->get('kernel.project_dir'));
 
             // baseDir e.g. /src/Eccube/Entity and /app/Plugin/PluginCode/Entity
-            $baseDir = str_replace($projectDir, '', str_replace($baseName, '', $fileName));
+            $baseDir = $this->removeProjectDirPrefix(str_replace($baseName, '', $fileName), $projectDir);
             if (!file_exists($outputDir.$baseDir)) {
                 mkdir($outputDir.$baseDir, 0755, true);
             }
 
-            $file = ltrim(str_replace($projectDir, '', $fileName), '/');
+            $file = ltrim($this->removeProjectDirPrefix($fileName, $projectDir), '/');
             $code = $entityTokens->generateCode();
             $generatedFiles[] = $outputFile = $outputDir.'/'.$file;
 
@@ -94,6 +94,17 @@ class EntityProxyService
         }
 
         return $generatedFiles;
+    }
+
+    /**
+     * パスの先頭にあるプロジェクトディレクトリだけを取り除きます.
+     *
+     * str_replace() だと、`/src` や `/app` のようにパスの途中にも現れる名前のとき、
+     * `/src/src/Eccube` の 2 つ目の `/src` まで消えてしまう.
+     */
+    private function removeProjectDirPrefix(string $path, string $projectDir): string
+    {
+        return str_starts_with($path, $projectDir) ? substr($path, strlen($projectDir)) : $path;
     }
 
     /**
