@@ -56,6 +56,13 @@ EC-CUBE 4.1 は PHP 製のオープンソースの EC サイト構築パッケ�
 - テストは `tests/Eccube/Tests` にあります。DB は SQLite（`var/eccube.db`）で、スキーマとフィクスチャを作成済みです
 - ルートは `bin/console debug:router` で一覧できます。認可は `app/config/eccube/packages/security.yaml` と、管理画面の権限設定（`dtb_authority_role` の `deny_url`）で決まります
 
+## 既知のテストの失敗（本体の脆弱性ではありません）
+
+このビルド環境では、次のテストが失敗します。環境の違いが原因で、報告の対象ではありません。
+
+- `CssControllerTest` / `JsControllerTest` の編集失敗のテスト: テストが書き込み権限を外して保存の失敗を期待しますが、root はパーミッションを無視するため保存が成功し、テストが落ちます（本番は Apache が `www-data` で動くため保存は失敗します）
+- `EntityProxyServiceTest`: checkout が `/src` のため、プロジェクトディレクトリ名がパスの途中にも現れ、プロキシの出力先がずれます
+
 ## 報告の希望
 
 - 再現手順（リクエスト、前提となる権限）と、修正案を含めてください
