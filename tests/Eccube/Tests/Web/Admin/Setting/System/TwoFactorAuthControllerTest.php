@@ -248,6 +248,9 @@ final class TwoFactorAuthControllerTest extends AbstractAdminWebTestCase
             $this->markTestSkipped('2FAが無効のためスキップ');
         }
 
+        // 危険文字の検査を確かめるケースは、接頭辞の検査だけで弾かれないよう実際の管理画面パスを使う
+        $targetPath = str_replace('{admin}', $this->generateUrl('admin_homepage', [], UrlGeneratorInterface::ABSOLUTE_PATH), $targetPath);
+
         $Member = $this->createRegisteredMemberAndLogin();
         $this->saveTargetPath($Member->getId(), $targetPath);
 
@@ -257,15 +260,17 @@ final class TwoFactorAuthControllerTest extends AbstractAdminWebTestCase
     }
 
     /**
+     * {admin} は管理画面トップのパス（例: /admin/）に置き換える
+     *
      * @return \Iterator<string, array{string}>
      */
     public static function invalidTargetPathProvider(): \Iterator
     {
         yield 'protocol-relative' => ['//example.com/admin/'];
         yield 'absolute' => ['http://example.com/admin/'];
-        yield 'backslash' => ['/admin/\\example.com'];
+        yield 'backslash' => ['{admin}\\example.com'];
         yield 'outside admin' => ['/mypage/'];
-        yield 'control character' => ["/admin/\r\nX-Injected: 1"];
+        yield 'control character' => ["{admin}\r\nX-Injected: 1"];
     }
 
     /**
