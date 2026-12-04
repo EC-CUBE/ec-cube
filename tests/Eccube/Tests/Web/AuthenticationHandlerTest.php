@@ -75,15 +75,15 @@ final class AuthenticationHandlerTest extends AbstractWebTestCase
         $this->client->request(Request::METHOD_POST, $this->generateUrl('mypage_login'), [
             '_csrf_token' => 'dummy',
             '_target_path' => $this->generateUrl('shopping'),
-            '_failure_path' => $this->generateUrl('shopping_login', ['foo' => 'bar']),
+            '_failure_path' => $this->generateUrl('shopping_login', ['foo' => 'bar']).'#frag',
             'login_email' => $this->Customer->getEmail(),
             'login_pass' => 'foo',
         ]);
 
         $this->assertSame(
-            $this->generateUrl('shopping_login', ['foo' => 'bar'], UrlGeneratorInterface::ABSOLUTE_PATH),
+            $this->generateUrl('shopping_login', ['foo' => 'bar'], UrlGeneratorInterface::ABSOLUTE_PATH).'#frag',
             $this->client->getResponse()->headers->get('Location'),
-            'ログイン失敗時の遷移先でクエリ文字列を保持する'
+            'ログイン失敗時の遷移先でクエリ文字列と # 以降を保持する'
         );
     }
 
@@ -91,13 +91,18 @@ final class AuthenticationHandlerTest extends AbstractWebTestCase
     {
         $this->client->request(Request::METHOD_POST, $this->generateUrl('mypage_login'), [
             '_csrf_token' => 'dummy',
-            '_target_path' => 'http://example.com/bar',
+            '_target_path' => 'http://example.com/bar?x=1#f',
             '_failure_path' => $this->generateUrl('shopping_login'),
             'login_email' => $this->Customer->getEmail(),
             'login_pass' => 'password',
         ]);
 
-        $this->assertTrue($this->client->getResponse()->isRedirect($this->generateUrl('homepage', [], UrlGeneratorInterface::ABSOLUTE_PATH)), 'アプリケーション外部のURLが指定された場合は homepage へリダイレクトする');
+        // 外部 URL は前段の HttpUtils が / に置き換えるため、クエリ文字列と # 以降も付け直さない
+        $this->assertSame(
+            $this->generateUrl('homepage', [], UrlGeneratorInterface::ABSOLUTE_PATH),
+            $this->client->getResponse()->headers->get('Location'),
+            'アプリケーション外部のURLが指定された場合は homepage へリダイレクトする'
+        );
     }
 
     public function testAuthenticationFailureHandlerWithInvalidPath()
@@ -105,11 +110,16 @@ final class AuthenticationHandlerTest extends AbstractWebTestCase
         $this->client->request(Request::METHOD_POST, $this->generateUrl('mypage_login'), [
             '_csrf_token' => 'dummy',
             '_target_path' => $this->generateUrl('shopping'),
-            '_failure_path' => 'http://example.com/baz',
+            '_failure_path' => 'http://example.com/baz?x=1#f',
             'login_email' => $this->Customer->getEmail(),
             'login_pass' => 'quux',
         ]);
 
-        $this->assertTrue($this->client->getResponse()->isRedirect($this->generateUrl('homepage', [], UrlGeneratorInterface::ABSOLUTE_PATH)), 'アプリケーション外部のURLが指定された場合は homepage へリダイレクトする');
+        // 外部 URL は前段の HttpUtils が / に置き換えるため、クエリ文字列と # 以降も付け直さない
+        $this->assertSame(
+            $this->generateUrl('homepage', [], UrlGeneratorInterface::ABSOLUTE_PATH),
+            $this->client->getResponse()->headers->get('Location'),
+            'アプリケーション外部のURLが指定された場合は homepage へリダイレクトする'
+        );
     }
 }
