@@ -113,6 +113,49 @@ final class TwoFactorAuthControllerTest extends AbstractAdminWebTestCase
     }
 
     /**
+     * 未ログインで開いた管理画面の URL へ、ログインと2FA認証を経て戻る（#7331）
+     *
+     * フォームログインの成功ハンドラーが元の URL へ戻し、その要求をリスナーが保存する経路を通す
+     */
+    public function testRedirectsToTargetPathAfterLoginAndAuth(): void
+    {
+        if (!$this->twoFactorAuthService->isEnabled()) {
+            $this->markTestSkipped('2FAが無効のためスキップ');
+        }
+
+        $Member = $this->createMember();
+        $Member->setTwoFactorAuthEnabled(true);
+        $Member->setTwoFactorAuthKey($this->twoFactorAuthService->createSecret());
+        $this->entityManager->persist($Member);
+        $this->entityManager->flush();
+
+        // setUp() でログインしたセッションを捨て、未ログインの状態から始める
+        $this->client->getCookieJar()->clear();
+
+        $targetPath = $this->generateUrl('admin_order', [], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $this->client->request(Request::METHOD_GET, $targetPath);
+        $this->assertStringEndsWith(
+            $this->generateUrl('admin_login', [], UrlGeneratorInterface::ABSOLUTE_PATH),
+            (string) $this->client->getResponse()->headers->get('Location'),
+            '未ログインならログイン画面へリダイレクトする'
+        );
+
+        $this->client->request(Request::METHOD_POST, $this->generateUrl('admin_login'), [
+            'login_id' => $Member->getLoginId(),
+            'password' => 'password',
+            '_csrf_token' => 'dummy',
+        ]);
+        $this->assertSame($targetPath, $this->client->getResponse()->headers->get('Location'), 'ログイン後は元の URL へ戻る');
+
+        $this->client->request(Request::METHOD_GET, $targetPath);
+        $this->assertTrue($this->client->getResponse()->isRedirect($this->generateUrl('admin_two_factor_auth')));
+
+        $this->submitAuthCode($Member);
+
+        $this->assertSame($targetPath, $this->client->getResponse()->headers->get('Location'), '2FA認証の後も元の URL へ戻る');
+    }
+
+    /**
      * 2FAの初回設定の前に開こうとした管理画面の URL へ戻る（#7331）
      */
     public function testSetupRedirectsToTargetPath(): void
