@@ -85,6 +85,13 @@ class TwoFactorAuthListener implements EventSubscriberInterface
             else {
                 $url = $this->router->generate('admin_two_factor_auth_set', [], UrlGeneratorInterface::ABSOLUTE_PATH);
             }
+
+            // 2段階認証の後に元の画面へ戻れるよう、開こうとした URL を保存する
+            $request = $event->getRequest();
+            if ($request->isMethod('GET') && !$request->isXmlHttpRequest()) {
+                $this->twoFactorAuthService->saveTargetPath($Member, $request->getRequestUri());
+            }
+
             $event->setController(fn () => new RedirectResponse($url, $status = 302));
         }
     }

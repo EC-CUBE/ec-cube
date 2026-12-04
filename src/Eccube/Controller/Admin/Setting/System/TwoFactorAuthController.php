@@ -57,7 +57,7 @@ class TwoFactorAuthController extends AbstractController
             if ($form->isSubmitted() && $form->isValid()) {
                 if ($Member->getTwoFactorAuthKey()) {
                     if ($this->twoFactorAuthService->verifyCode($Member->getTwoFactorAuthKey(), $form->get('device_token')->getData())) {
-                        $response = new RedirectResponse($this->generateUrl('admin_homepage'));
+                        $response = new RedirectResponse($this->getTargetUrl($Member));
                         $response->headers->setCookie($this->twoFactorAuthService->createAuthedCookie($Member));
 
                         return $response;
@@ -96,7 +96,7 @@ class TwoFactorAuthController extends AbstractController
             return $this->redirectToRoute('admin_two_factor_auth');
         }
 
-        return $this->createResponse($request);
+        return $this->createResponse($request, true);
     }
 
     /**
@@ -122,7 +122,7 @@ class TwoFactorAuthController extends AbstractController
     /**
      * @return array<string, mixed>|RedirectResponse
      */
-    private function createResponse(Request $request): array|RedirectResponse
+    private function createResponse(Request $request, bool $returnToTargetPath = false): array|RedirectResponse
     {
         $error = null;
         /** @var Member $Member */
@@ -148,7 +148,7 @@ class TwoFactorAuthController extends AbstractController
                     $Member->setTwoFactorAuthKey($auth_key);
                     $this->memberRepository->save($Member);
                     $this->addSuccess('admin.setting.system.two_factor_auth.complete_message', 'admin');
-                    $response = new RedirectResponse($this->generateUrl('admin_homepage'));
+                    $response = new RedirectResponse($returnToTargetPath ? $this->getTargetUrl($Member) : $this->generateUrl('admin_homepage'));
                     $response->headers->setCookie($this->twoFactorAuthService->createAuthedCookie($Member));
 
                     return $response;
@@ -165,5 +165,15 @@ class TwoFactorAuthController extends AbstractController
             'auth_key' => $auth_key,
             'error' => $error,
         ];
+    }
+
+    /**
+     * 2段階認証の後の遷移先を返す.
+     *
+     * 2段階認証の前に開こうとした URL が保存されていればそれを、無ければ管理画面トップを返す。
+     */
+    private function getTargetUrl(Member $Member): string
+    {
+        return $this->twoFactorAuthService->consumeTargetPath($Member) ?? $this->generateUrl('admin_homepage');
     }
 }
