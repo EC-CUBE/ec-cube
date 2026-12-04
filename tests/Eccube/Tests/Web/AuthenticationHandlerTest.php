@@ -53,6 +53,40 @@ final class AuthenticationHandlerTest extends AbstractWebTestCase
         $this->assertTrue($this->client->getResponse()->isRedirect($this->generateUrl('shopping_login', [], UrlGeneratorInterface::ABSOLUTE_PATH)));
     }
 
+    public function testAuthenticationSuccessHandlerKeepsQueryString(): void
+    {
+        $this->client->request(Request::METHOD_POST, $this->generateUrl('mypage_login'), [
+            '_csrf_token' => 'dummy',
+            '_target_path' => $this->generateUrl('shopping', ['foo' => 'bar', 'baz' => 'qux']).'#frag',
+            '_failure_path' => $this->generateUrl('shopping_login'),
+            'login_email' => $this->Customer->getEmail(),
+            'login_pass' => 'password',
+        ]);
+
+        $this->assertSame(
+            $this->generateUrl('shopping', ['foo' => 'bar', 'baz' => 'qux'], UrlGeneratorInterface::ABSOLUTE_PATH).'#frag',
+            $this->client->getResponse()->headers->get('Location'),
+            'ログイン後の遷移先でクエリ文字列と # 以降を保持する'
+        );
+    }
+
+    public function testAuthenticationFailureHandlerKeepsQueryString(): void
+    {
+        $this->client->request(Request::METHOD_POST, $this->generateUrl('mypage_login'), [
+            '_csrf_token' => 'dummy',
+            '_target_path' => $this->generateUrl('shopping'),
+            '_failure_path' => $this->generateUrl('shopping_login', ['foo' => 'bar']),
+            'login_email' => $this->Customer->getEmail(),
+            'login_pass' => 'foo',
+        ]);
+
+        $this->assertSame(
+            $this->generateUrl('shopping_login', ['foo' => 'bar'], UrlGeneratorInterface::ABSOLUTE_PATH),
+            $this->client->getResponse()->headers->get('Location'),
+            'ログイン失敗時の遷移先でクエリ文字列を保持する'
+        );
+    }
+
     public function testAuthenticationSuccessHandlerWithInvalidPath()
     {
         $this->client->request(Request::METHOD_POST, $this->generateUrl('mypage_login'), [
