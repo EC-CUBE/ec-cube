@@ -18,6 +18,7 @@ namespace Eccube\Tests\Web\Admin;
 use Eccube\Tests\Web\AbstractWebTestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 
 final class LoginControllerTest extends AbstractWebTestCase
@@ -47,6 +48,33 @@ final class LoginControllerTest extends AbstractWebTestCase
         );
 
         $this->assertNotNull(static::getContainer()->get(TokenStorageInterface::class)->getToken(), 'ログインしているかどうか');
+    }
+
+    /**
+     * 管理画面: 未ログインでクエリ文字列付きの URL を開くと、ログイン後にクエリ文字列付きの URL へ戻る
+     *
+     * OAuth の認可リクエスト（/admin/authorize?response_type=code&...）で必要になる（#7329）
+     */
+    public function testRedirectToTargetPathWithQueryStringAfterLogin(): void
+    {
+        // 遷移先は Request::getUri() で保存され、クエリはキー順に正規化される
+        $query = ['foo' => 'bar', 'page_count' => '50'];
+        $this->client->request(Request::METHOD_GET, $this->generateUrl('admin_order', $query));
+        $this->assertTrue($this->client->getResponse()->isRedirect(), '未ログインならログイン画面へリダイレクトする');
+
+        $this->client->request(
+            Request::METHOD_POST, $this->generateUrl('admin_login'),
+            [
+                'login_id' => 'admin',
+                'password' => 'password',
+                '_csrf_token' => 'dummy',
+            ]
+        );
+
+        $this->assertSame(
+            $this->generateUrl('admin_order', $query, UrlGeneratorInterface::ABSOLUTE_PATH),
+            $this->client->getResponse()->headers->get('Location')
+        );
     }
 
     /**
