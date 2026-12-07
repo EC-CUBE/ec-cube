@@ -28,7 +28,7 @@ EC-CUBE 4.4 は PHP 製のオープンソースの EC サイト構築パッケ�
 | 会員 | 自分のデータの参照・変更だけ |
 | 権限を制限した管理者 | 付与された権限の範囲の画面・データだけ（権限外の URL を直接開いても拒否される） |
 | システム管理者 | 管理画面のほぼすべて。信頼する（下記） |
-| 外部 API クライアント（MCP / ACP / UCP） | MCP は OAuth2 のスコープ（`mcp:product:read` / `mcp:order:read` / `mcp:customer:read` / `mcp:plugin:read`）の範囲の読み取りだけ。UCP の checkout は OAuth2 ではなく RFC 9421 の署名で認証し、署名があれば必ず検証する（署名を必須にするかは設定で決まり、コード上の既定は必須ではない）。認証なしで届くルートの範囲は `security.yaml` と各コントローラで確認すること |
+| 外部 API クライアント（MCP / ACP / UCP） | MCP は OAuth2 のスコープ（`mcp:product:read` / `mcp:order:read` / `mcp:customer:read` / `mcp:plugin:read`）の範囲の読み取りだけ。UCP の checkout は OAuth2 ではなく RFC 9421 の署名で認証し、署名があれば必ず検証する（署名を必須にするかは設定で決まり、コード上の既定は必須ではない）。認証なしで届くルートの範囲は、「試し方」の認可の所在と各コントローラで確認すること |
 
 ## 重視するクラス
 
@@ -57,7 +57,8 @@ EC-CUBE 4.4 は PHP 製のオープンソースの EC サイト構築パッケ�
 ## 試し方
 
 - テストは `tests/Eccube/Tests` にあります。DB は SQLite（`var/eccube.db`）で、スキーマとフィクスチャを作成済みです
-- ルートは `bin/console debug:router` で一覧できます。認可は `app/config/eccube/packages/security.yaml` と、管理画面の権限設定（`dtb_authority_role` の `deny_url`）で決まります
+- ルートは `bin/console debug:router` で一覧できます。認可は `app/config/eccube/packages/security.yaml`（firewall）、`src/Eccube/DependencyInjection/EccubeExtension.php` の `configureFramework()`（`/admin` 配下・`/mypage` 配下の `access_control`。`security.yaml` には書かれていません）、管理画面の権限設定（`dtb_authority_role` の `deny_url`。判定は `src/Eccube/Security/Voter/AuthorityVoter.php`）で決まります
+- 全体のテストは、CI と同じ次のコマンドで実行します（除外するグループは、環境の準備が要るものです）: `vendor/bin/phpunit --exclude-group cache-clear --exclude-group cache-clear-install --exclude-group update-schema-doctrine --exclude-group plugin-service --exclude-group mcp --exclude-group architecture`
 
 ## 既知のテストの失敗（本体の脆弱性ではありません）
 
@@ -65,7 +66,7 @@ EC-CUBE 4.4 は PHP 製のオープンソースの EC サイト構築パッケ�
 
 - `CssControllerTest` / `JsControllerTest` の編集失敗のテスト: テストが書き込み権限を外して保存の失敗を期待しますが、root はパーミッションを無視するため保存が成功し、テストが落ちます（本番は Apache が `www-data` で動くため保存は失敗します）
 
-`EntityProxyServiceTest` と `CalendarControllerTest` も、このブランチでは同じ環境の違いで失敗していましたが、#7327 のマージ後は通ります。
+`EntityProxyServiceTest` と `CalendarControllerTest` も同じ環境の違いで失敗することがあります（#7327 で修正）。
 
 ## 報告の希望
 
