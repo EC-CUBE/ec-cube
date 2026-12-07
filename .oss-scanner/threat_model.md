@@ -54,7 +54,8 @@ EC-CUBE 4.0 は PHP 製のオープンソースの EC サイト構築パッケ�
 ## 試し方
 
 - テストは `tests/Eccube/Tests` にあります。DB は SQLite（`var/eccube.db`）で、スキーマとフィクスチャを作成済みです
-- ルートは `bin/console debug:router` で一覧できます。認可は `app/config/eccube/packages/security.yaml` と、管理画面の権限設定（`dtb_authority_role` の `deny_url`）で決まります
+- ルートは `bin/console debug:router` で一覧できます。認可は `app/config/eccube/packages/security.yaml`（firewall）、`src/Eccube/DependencyInjection/EccubeExtension.php` の `configureFramework()`（`/admin` 配下・`/mypage` 配下の `access_control`。`security.yaml` には書かれていません）、管理画面の権限設定（`dtb_authority_role` の `deny_url`。判定は `src/Eccube/Security/Voter/AuthorityVoter.php`）で決まります
+- 全体のテストは、CI と同じ次のコマンドで実行します（除外するグループは、環境の準備が要るものです）: `bin/phpunit --exclude-group cache-clear,cache-clear-install,update-schema-doctrine,plugin-service`
 
 ## 既知のテストの失敗（本体の脆弱性ではありません）
 

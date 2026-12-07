@@ -48,7 +48,6 @@ RUN bin/phpunit --version
 RUN bin/console doctrine:schema:create \
   && bin/console eccube:fixtures:load
 
-# 動作確認。失敗してもビルドは止めない（スキャナの手引きどおり）
-RUN (bin/phpunit --exclude-group cache-clear,cache-clear-install,update-schema-doctrine,plugin-service \
-      tests/Eccube/Tests/Service/TaxRuleServiceTest.php \
+# 動作確認（1 ファイル）。失敗してもビルドは止めない（スキャナの手引きどおり）。全体の実行コマンドは threat_model.md にある
+RUN (bin/phpunit tests/Eccube/Tests/Service/TaxRuleServiceTest.php \
      || echo "WARNING: phpunit reported failures")
