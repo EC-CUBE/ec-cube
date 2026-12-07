@@ -56,6 +56,8 @@ EC-CUBE 4.3 は PHP 製のオープンソースの EC サイト構築パッケ�
 - テストは `tests/Eccube/Tests` にあります。DB は SQLite（`var/eccube.db`）で、スキーマとフィクスチャを作成済みです
 - ルートは `bin/console debug:router` で一覧できます。認可は `app/config/eccube/packages/security.yaml`（firewall）、`src/Eccube/DependencyInjection/EccubeExtension.php` の `configureFramework()`（`/admin` 配下・`/mypage` 配下の `access_control`。`security.yaml` には書かれていません）、管理画面の権限設定（`dtb_authority_role` の `deny_url`。判定は `src/Eccube/Security/Voter/AuthorityVoter.php`）で決まります
 - 全体のテストは、CI と同じ次のコマンドで実行します（除外するグループは、環境の準備が要るものです）: `vendor/bin/phpunit --exclude-group cache-clear,cache-clear-install,update-schema-doctrine,plugin-service`
+- アプリを動かして確かめるときは、`APP_ENV=prod APP_DEBUG=0 php -S 127.0.0.1:8080 index.php` のように本番の環境で起動します。このイメージが設定している `APP_ENV=test` は PHPUnit 用です（ネットワークなしで起動し、管理画面のログイン画面が表示されることを確認済みです）
+- test 環境では、本番と違う差し替えがあります。CSRF トークンの検証が、常に通るモックに差し替わります（`app/config/eccube/services_test.yaml`）。これらに由来する挙動（CSRF の検証が通る、固定トークンで認証できるなど）は報告の対象外です
 
 ## 既知のテストの失敗（本体の脆弱性ではありません）
 
