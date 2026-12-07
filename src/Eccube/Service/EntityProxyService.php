@@ -16,6 +16,7 @@ namespace Eccube\Service;
 use Doctrine\ORM\EntityManagerInterface;
 use Eccube\Attribute\EntityExtension;
 use Eccube\Common\EccubeConfig;
+use Eccube\Util\FilesystemUtil;
 use PhpCsFixer\Tokenizer\CT;
 use PhpCsFixer\Tokenizer\Token;
 use PhpCsFixer\Tokenizer\Tokens;
@@ -80,12 +81,12 @@ class EntityProxyService
             $projectDir = str_replace('\\', '/', $this->eccubeConfig->get('kernel.project_dir'));
 
             // baseDir e.g. /src/Eccube/Entity and /app/Plugin/PluginCode/Entity
-            $baseDir = $this->removeProjectDirPrefix(str_replace($baseName, '', $fileName), $projectDir);
+            $baseDir = FilesystemUtil::replacePathPrefix(str_replace($baseName, '', $fileName), $projectDir);
             if (!file_exists($outputDir.$baseDir)) {
                 mkdir($outputDir.$baseDir, 0755, true);
             }
 
-            $file = ltrim($this->removeProjectDirPrefix($fileName, $projectDir), '/');
+            $file = ltrim(FilesystemUtil::replacePathPrefix($fileName, $projectDir), '/');
             $code = $entityTokens->generateCode();
             $generatedFiles[] = $outputFile = $outputDir.'/'.$file;
 
@@ -94,17 +95,6 @@ class EntityProxyService
         }
 
         return $generatedFiles;
-    }
-
-    /**
-     * パスの先頭にあるプロジェクトディレクトリだけを取り除きます.
-     *
-     * str_replace() だと、`/src` や `/app` のようにパスの途中にも現れる名前のとき、
-     * `/src/src/Eccube` の 2 つ目の `/src` まで消えてしまう.
-     */
-    private function removeProjectDirPrefix(string $path, string $projectDir): string
-    {
-        return str_starts_with($path, $projectDir) ? substr($path, strlen($projectDir)) : $path;
     }
 
     /**
