@@ -2,17 +2,18 @@
 # スキャナはこの Dockerfile をネットワークありでビルドし、以降はネットワークなしで解析する。
 # テストに必要なもの（dev 依存・PHPUnit・DB スキーマ・フィクスチャ）はすべてここで用意する。
 # DB は単一コンテナで完結させるため SQLite を使う（Travis の sqlite3 構成と同じ）。
-FROM php:7.3-cli-stretch
+FROM php:7.3-cli-buster
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Debian 9 (stretch) は deb.debian.org から外れたため、アーカイブへ向け直す
-RUN printf 'deb http://archive.debian.org/debian stretch main\ndeb http://archive.debian.org/debian-security stretch/updates main\n' > /etc/apt/sources.list \
+# Debian 10 (buster) は deb.debian.org から外れたため、アーカイブへ向け直す。
+# スキャナが足す Claude Code は Debian 10 以上が対象のため、stretch (Debian 9) は使わない
+RUN printf 'deb http://archive.debian.org/debian buster main\ndeb http://archive.debian.org/debian-security buster/updates main\n' > /etc/apt/sources.list \
   && rm -f /etc/apt/sources.list.d/* \
   && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99archive
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends --allow-unauthenticated \
+  && apt-get install -y --no-install-recommends \
     ca-certificates curl git unzip \
     libfreetype6-dev libicu-dev libjpeg62-turbo-dev libpng-dev libpq-dev libzip-dev libwebp-dev zlib1g-dev \
   && rm -rf /var/lib/apt/lists/*
@@ -43,6 +44,9 @@ RUN composer install --no-interaction --no-scripts --no-plugins --ignore-platfor
 
 # bin/phpunit（simple-phpunit）は初回に PHPUnit をダウンロードする。ネットワークなしの解析に備えてここで取得する
 RUN bin/phpunit --version
+
+# .env が無いと、本番環境（APP_ENV=prod）の起動時にインストーラーへ転送される
+RUN cp -p .env.dist .env
 
 # SQLite は CREATE DATABASE が無いため schema:create だけで DB ファイルが作られる
 RUN bin/console doctrine:schema:create \
