@@ -139,7 +139,7 @@ vendor/bin/phpstan analyse src                 # 型宣言・静的解析（leve
 vendor/bin/php-cs-fixer fix                     # PSR-12 整形・ライセンスヘッダ
 ```
 
-> `.husky/pre-commit`（PR #6761）がマージされれば、これらが commit 時に自動実行される想定。
+> `npm ci` で husky が有効になると、commit 時は `.husky/pre-commit` が staged な `.php` に php-cs-fixer だけを、push 時は `.husky/pre-push` が rector(dry-run)→phpstan をプロジェクト全体に実行する（コンテナも host の php も無ければ skip、`HUSKY=0` で迂回）。
 
 ## よくある間違い
 

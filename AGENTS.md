@@ -342,7 +342,7 @@ EC-CUBE は Symfony の EventDispatcher を拡張してカスタマイズを実�
 
 プラグインは `app/Plugin/{PluginCode}/` に自己完結したパッケージとして配置されます。
 
-- `PluginManager.php` で install/uninstall/enable/disable のライフサイクルを処理
+- `PluginManager.php`（任意。`Eccube\Plugin\AbstractPluginManager` を継承）で install/update/enable/disable/uninstall のフックを処理（呼び出すのは `PluginService`。無ければ何もしない）
 - エンティティ・コントローラ・フォーム・テンプレート・イベントサブスクライバを追加可能
 - メタデータはプラグイン内の `composer.json` で定義
 
@@ -472,7 +472,7 @@ awk '/^## /{if(n)printf "%-34s 項数=%-3s 最長=%s\n",s,n,m; s=substr($0,4); n
   受注金額はこれらの明細の合算で構成される。送料・手数料・値引きも `OrderItem` の 1 行として表現される点に注意。
 - **Shipping（出荷）** — 1 受注に複数あり得る出荷単位。送料は Shipping 単位で計算される。
 - **受注処理（PurchaseFlow）** — 在庫引当・採番・ポイント付与・値引きは
-  `src/Eccube/Service/PurchaseFlow/` のパイプラインが担う（Skill `eccube-service` 参照）。
+  `src/Eccube/Service/PurchaseFlow/` のパイプラインが担う（Skill `eccube-purchase-flow` 参照）。
 - **受注ステータス（OrderStatus, `mtb_order_status`）** — `NEW`(新規受付/確定) / `PROCESSING`(購入処理中) /
   `PENDING`(決済処理中) / `PAID`(入金済) / `DELIVERED`(発送済) / `CANCEL`(取消) / `RETURNED`(返品) / `IN_PROGRESS`(対応中)。
   **注意: `PROCESSING`・`PENDING` は「確定前の仮受注」**。カート確定の入口で `OrderHelper` が受注を `PROCESSING` で作り、
