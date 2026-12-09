@@ -38,7 +38,7 @@ final class TwoFactorAuthListenerTest extends TestCase
      * MCP のエンドポイントをステートレスな firewall（API プラグインの Bearer トークン認証）で受けた場合は、
      * 2段階認証の Cookie を送らないため、2段階認証の画面へリダイレクトしない。
      */
-    #[DataProvider('mcpPathProvider')]
+    #[DataProvider(methodName: 'mcpPathProvider')]
     public function testStatelessMcpEndpointIsNotRedirected(string $path): void
     {
         $twoFactorAuthService = $this->createTwoFactorAuthService();
@@ -66,7 +66,7 @@ final class TwoFactorAuthListenerTest extends TestCase
      * - MCP 以外のパスへのステートレスな認証（プラグインが追加する Basic 認証等）
      * - MCP のパスと接頭辞だけが一致するパス
      */
-    #[DataProvider('redirectedProvider')]
+    #[DataProvider(methodName: 'redirectedProvider')]
     public function testRedirected(?FirewallConfig $firewallConfig, string $path): void
     {
         $twoFactorAuthService = $this->createTwoFactorAuthService();
