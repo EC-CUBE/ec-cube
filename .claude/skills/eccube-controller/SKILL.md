@@ -120,7 +120,8 @@ vendor/bin/phpstan analyse src                 # 型宣言・静的解析（leve
 vendor/bin/php-cs-fixer fix                     # PSR-12 整形・ライセンスヘッダ
 ```
 
-> `npm ci` で husky が有効になると、commit 時は `.husky/pre-commit` が staged な `.php` に php-cs-fixer だけを、push 時は `.husky/pre-push` が rector(dry-run)→phpstan をプロジェクト全体に実行する（コンテナも host の php も無ければ skip、`HUSKY=0` で迂回）。
+> `npm ci` で husky が有効になると、commit 時は `.husky/pre-commit` が staged な `.php`（`app/Customize` 配下を含む）を php-cs-fixer で整形して add し直す。push 時は `.husky/pre-push` が rector(dry-run)→phpstan を実行する。rector の対象は `rector.php` の `src`・`tests` 等、phpstan は `src/` だけで、どちらも `app/Customize` は検査しない。
+> 実行環境は自動で選ぶ。ec-cube コンテナが応答せず、host にも php とその hook が使う `vendor/bin` のツール（commit は php-cs-fixer、push は rector と phpstan）が揃っていなければ、メッセージを出して成功で終わる（`npm ci` だけでは Composer のツールは入らない）。`HUSKY=0` か `ECCUBE_HOOK_RUNNER=skip` で迂回できる。
 
 ## よくある間違い
 
