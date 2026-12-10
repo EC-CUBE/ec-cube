@@ -27,12 +27,16 @@ final readonly class ContentsImportResult
         public string $identifier,
         public ?ContentStatus $status,
         public ?string $error,
+        public bool $containerRebuildRequired = false,
     ) {
     }
 
-    public static function ok(string $section, string $identifier, ContentStatus $status): self
+    /**
+     * @param bool $containerRebuildRequired 反映にコンテナの再構築が必要か (ContentResult::$containerRebuildRequired)
+     */
+    public static function ok(string $section, string $identifier, ContentStatus $status, bool $containerRebuildRequired = false): self
     {
-        return new self($section, $identifier, $status, null);
+        return new self($section, $identifier, $status, null, $containerRebuildRequired);
     }
 
     public static function failed(string $section, string $identifier, string $error): self
@@ -46,7 +50,7 @@ final readonly class ContentsImportResult
     }
 
     /**
-     * @return array<string, string|null>
+     * @return array<string, string|bool|null>
      */
     public function toArray(): array
     {
@@ -55,6 +59,7 @@ final readonly class ContentsImportResult
             'identifier' => $this->identifier,
             'status' => $this->status?->value,
             'error' => $this->error,
+            'container_rebuild_required' => $this->containerRebuildRequired,
         ];
     }
 }
