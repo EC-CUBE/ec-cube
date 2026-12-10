@@ -52,7 +52,7 @@
         "knplabs/knp-paginator-bundle": "^6.8",
         "mobiledetect/mobiledetectlib": "^4.11",
         "monolog/monolog": "^3.0",
-        "nanasess/bcmath-polyfill": "^1.2",
+        "nanasess/bcmath-polyfill": "^2.0",
         "nesbot/carbon": "^3",
         "phpseclib/phpseclib": "^4.0",
         "psr/cache": "^3.0",
