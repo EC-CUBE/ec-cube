@@ -230,10 +230,10 @@ file that was distributed with this source code.
                     }
                 }
             };
+            // 初期表示の選択肢と選択値はサーバー側で描画済みのため, ここでは作り直さない
+            // (作り直すと保存済みのお届け時間が未選択に戻る)
             if (deliverySelect) {
                 deliverySelect.addEventListener('change', deliveryTimeChange);
-                // お届け時間の初期表示
-                deliveryTimeChange();
             }
 
             var confirmFormChange = function(form, targets, modal) {

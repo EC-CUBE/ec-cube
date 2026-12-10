@@ -26,38 +26,48 @@ file that was distributed with this source code.
                 });
             });
 
+            // 一覧の要素は検索結果が 0 件のときは描画されないため, 存在するときだけ登録する
             // 登録チェックボックス
-            document.getElementById('toggle_check_all').addEventListener('change', function() {
-                var checked = this.checked;
-                document.querySelectorAll('input[id^="check_"]').forEach(function(el) {
-                    el.checked = checked;
+            var toggleCheckAll = document.getElementById('toggle_check_all');
+            if (toggleCheckAll) {
+                toggleCheckAll.addEventListener('change', function() {
+                    var checked = this.checked;
+                    document.querySelectorAll('input[id^="check_"]').forEach(function(el) {
+                        el.checked = checked;
+                    });
+                    toggleBtnBulk('input[id^="check_"]', '.btn-bulk-wrapper');
                 });
-                toggleBtnBulk('input[id^="check_"]', '.btn-bulk-wrapper');
-            });
+            }
 
-            document.getElementById('btn_bulk_delete').addEventListener('click', function(event) {
-                event.preventDefault();
-                var form = document.getElementById('form_bulk');
-                form.action = "{{ url('admin_order_bulk_delete') }}";
-                form.submit();
-                return false;
-            });
+            var bulkDeleteButton = document.getElementById('btn_bulk_delete');
+            if (bulkDeleteButton) {
+                bulkDeleteButton.addEventListener('click', function(event) {
+                    event.preventDefault();
+                    var form = document.getElementById('form_bulk');
+                    form.action = "{{ url('admin_order_bulk_delete') }}";
+                    form.submit();
+                });
+            }
 
             // PDF出力(複数)
-            document.getElementById('bulkExportPdf').addEventListener('click', function(event) {
-                window.open('', 'newwin', 'toolbar=no, location=no, directories=no, status=no, menubar=no, scrollbars=yes, resizable=yes, width=700, height=700');
-                var form = document.getElementById('form_bulk');
-                form.action = "{{ url('admin_order_export_pdf') }}";
-                form.target = 'newwin';
-                form.submit();
-                return false;
-            });
+            var bulkExportPdf = document.getElementById('bulkExportPdf');
+            if (bulkExportPdf) {
+                bulkExportPdf.addEventListener('click', function(event) {
+                    event.preventDefault();
+                    window.open('', 'newwin', 'toolbar=no, location=no, directories=no, status=no, menubar=no, scrollbars=yes, resizable=yes, width=700, height=700');
+                    var form = document.getElementById('form_bulk');
+                    form.action = "{{ url('admin_order_export_pdf') }}";
+                    form.target = 'newwin';
+                    form.submit();
+                });
+            }
 
             // PDF出力(単一)
+            // addEventListener のリスナでは return false で既定動作が止まらないため, preventDefault で元タブの遷移を止める
             document.querySelectorAll('.pdf-print').forEach(function(el) {
-                el.addEventListener('click', function() {
+                el.addEventListener('click', function(event) {
+                    event.preventDefault();
                     window.open(this.href, 'newwin', 'toolbar=no, location=no, directories=no, status=no, menubar=no, scrollbars=yes, resizable=yes, width=700, height=700');
-                    return false;
                 });
             });
 

@@ -39,8 +39,10 @@ file that was distributed with this source code.
 {% block javascript %}
     <script type="text/javascript">
         document.addEventListener('DOMContentLoaded', function() {
-            document.querySelector('.btn-ec-regular').addEventListener('click', function() {
-                window.open('about:blank', '_self').close();
+            document.querySelectorAll('.btn-ec-regular').forEach(function(btn) {
+                btn.addEventListener('click', function() {
+                    window.open('about:blank', '_self').close();
+                });
             });
         });
 
