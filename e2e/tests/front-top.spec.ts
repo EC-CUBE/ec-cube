@@ -60,29 +60,26 @@ test.describe('Front Top Page (EF01)', () => {
   });
 
   test('EF0101-UC01-T03 TOPページ メインビジュアルのスライダー', async ({ page }) => {
+    // 自動再生 (3 秒間隔) で目的のスライドに進んでもテストが通らないよう, 時計を止めて操作する
+    await page.clock.install({ time: new Date('2026-01-01T00:00:00') });
+    await page.clock.pauseAt(new Date('2026-01-01T00:00:01'));
     await page.goto('/');
     await page.waitForLoadState('load');
 
-    // slick が初期化されている（jQuery の削除 API に依存すると初期化前に TypeError で止まる）
-    const slider = page.locator('.main_visual');
-    await expect(slider).toHaveClass(/slick-initialized/);
-
     // 画像枚数分のドットが生成され、先頭のスライドが表示されている
+    const slider = page.locator('.main_visual');
+    const slides = slider.locator('.item');
+    await expect(slides.first()).toHaveClass(/is-active/);
     const dots = slider.locator('.slick-dots li');
     const dotCount = await dots.count();
     expect(dotCount).toBeGreaterThan(1);
-    // 自動再生 (既定 3 秒間隔) で末尾に達しても通ってしまうため、止めてからクリックの切り替えを確かめる。
-    // 読み込みに 3 秒以上かかると pause の時点で先頭にいないことがあるので、先頭へ戻してから始める
-    await page.evaluate(() => {
-      const $slider = (window as any).$('.main_visual');
-      $slider.slick('slickPause');
-      $slider.slick('slickGoTo', 0, true);
-    });
-    await expect(slider.locator('.slick-current')).toHaveAttribute('data-slick-index', '0');
+    expect(dotCount).toBe(await slides.count());
 
-    // 末尾のドットをクリックするとそのスライドへ切り替わる
+    // 末尾のドットをクリックすると, そのスライドへ切り替わる
     await dots.last().locator('button').click();
-    await expect(slider.locator('.slick-current')).toHaveAttribute('data-slick-index', String(dotCount - 1));
+    await expect(slides.nth(dotCount - 1)).toHaveClass(/is-active/);
+    await expect(dots.last()).toHaveClass(/slick-active/);
+    await expect(slides.first()).not.toHaveClass(/is-active/);
   });
 
   test('EF0101-UC02-T02 TOPページ SP のドロワーで下層カテゴリを開いてから遷移する', async ({ page }) => {

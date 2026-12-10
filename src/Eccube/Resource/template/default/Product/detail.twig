@@ -15,10 +15,6 @@ file that was distributed with this source code.
 {% block stylesheet %}
     <style>
 
-        .slick-slider {
-            margin-bottom: 30px;
-        }
-
         .slick-dots {
             position: absolute;
             bottom: -45px;
@@ -92,10 +88,27 @@ file that was distributed with this source code.
         .item_visual {
             /* 旧 Slick の構造 (.slick-list / .slick-track) が確保していた main visual 下の余白を復元 */
             margin-bottom: 30px;
+            /* .slick-dots を画像の下に絶対配置する基準 */
+            position: relative;
+            /* 横方向のスワイプをスクロールではなくスライドの切り替えに使う */
+            touch-action: pan-y;
+        }
+
+        /* ドットは旧 Slick の responsive 設定 (breakpoint: 768) と同じく SP だけに出す */
+        @media only screen and (min-width: 768px) {
+            .item_visual .slick-dots {
+                display: none;
+            }
         }
 
         .item_visual .slide-item {
             display: none;
+        }
+
+        /* img の width / height 属性は CLS 対策として縦横比の確保に使い, 高さは表示幅から決める
+           (属性の高さのままだと, 表示幅が 550px 未満の画面で縦に引き伸ばされる) */
+        .item_visual .slide-item img {
+            height: auto;
         }
 
         .item_visual .slide-item.is-active {
@@ -143,21 +156,71 @@ file that was distributed with this source code.
             if (visual) {
                 var slides = visual.querySelectorAll('.slide-item');
                 var thumbs = document.querySelectorAll('.slideThumb');
+                var current = 0;
                 if (slides.length > 0) {
                     slides[0].classList.add('is-active');
                 }
 
+                // SP 用のドット (表示の切り替えは CSS のメディアクエリで行う)
+                var dots = null;
+                if (slides.length > 1) {
+                    dots = document.createElement('ul');
+                    dots.className = 'slick-dots';
+                    slides.forEach(function(_, i) {
+                        var li = document.createElement('li');
+                        if (i === 0) {
+                            li.classList.add('slick-active');
+                        }
+                        var btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.setAttribute('aria-label', String(i + 1));
+                        btn.addEventListener('click', function() {
+                            selectSlide(i);
+                        });
+                        li.appendChild(btn);
+                        dots.appendChild(li);
+                    });
+                    visual.appendChild(dots);
+                }
+
                 function selectSlide(index) {
                     if (index < 0 || index >= slides.length) return;
+                    current = index;
                     slides.forEach(function(slide, i) {
                         slide.classList.toggle('is-active', i === index);
                     });
+                    if (dots) {
+                        Array.prototype.forEach.call(dots.children, function(li, i) {
+                            li.classList.toggle('slick-active', i === index);
+                        });
+                    }
                     thumbs.forEach(function(thumb, i) {
                         if (i === index) {
                             thumb.setAttribute('aria-current', 'true');
                         } else {
                             thumb.removeAttribute('aria-current');
                         }
+                    });
+                }
+
+                // タッチ操作の横スワイプで前後のスライドへ切り替える.
+                // 旧 Slick の既定 (touchThreshold: 5) と同じく, 幅の 1/5 を超えたら切り替え, 端では反対側へ回り込む
+                if (slides.length > 1) {
+                    var startX = null;
+                    visual.addEventListener('pointerdown', function(e) {
+                        if (e.pointerType === 'mouse') return;
+                        startX = e.clientX;
+                    });
+                    visual.addEventListener('pointerup', function(e) {
+                        if (startX === null) return;
+                        var dx = e.clientX - startX;
+                        startX = null;
+                        if (Math.abs(dx) <= visual.clientWidth / 5) return;
+                        var length = slides.length;
+                        selectSlide(dx < 0 ? (current + 1) % length : (current - 1 + length) % length);
+                    });
+                    visual.addEventListener('pointercancel', function() {
+                        startX = null;
                     });
                 }
 
