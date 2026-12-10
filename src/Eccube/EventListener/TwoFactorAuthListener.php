@@ -17,8 +17,10 @@ use Eccube\Common\EccubeConfig;
 use Eccube\Entity\Member;
 use Eccube\Request\Context;
 use Eccube\Service\TwoFactorAuthService;
+use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Event\ControllerArgumentsEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
@@ -38,7 +40,7 @@ class TwoFactorAuthListener implements EventSubscriberInterface
     /**
      * @param Context $requestContext,
      */
-    public function __construct(protected EccubeConfig $eccubeConfig, protected Context $requestContext, protected UrlGeneratorInterface $router, protected TwoFactorAuthService $twoFactorAuthService)
+    public function __construct(protected EccubeConfig $eccubeConfig, protected Context $requestContext, protected UrlGeneratorInterface $router, protected TwoFactorAuthService $twoFactorAuthService, protected Security $security)
     {
     }
 
@@ -53,6 +55,16 @@ class TwoFactorAuthListener implements EventSubscriberInterface
         }
 
         if (!$this->twoFactorAuthService->isEnabled()) {
+            return;
+        }
+
+        // MCP のエンドポイントを、ステートレスな firewall（API プラグインが追加する Bearer トークン認証）で
+        // 受けた場合は対象外とする。2段階認証の結果は Cookie で持つため、Cookie を送らない AI クライアントは
+        // 毎回 2段階認証の画面へリダイレクトされ、MCP を一切呼び出せなくなる。
+        // パスとステートレスの両方を条件にし、他のステートレスな認証（Basic 認証等）や、
+        // セッションで MCP のエンドポイントへ来た場合は、従来どおり 2段階認証を求める。
+        if ($this->isMcpEndpoint($event->getRequest())
+            && $this->security->getFirewallConfig($event->getRequest())?->isStateless()) {
             return;
         }
 
@@ -85,8 +97,26 @@ class TwoFactorAuthListener implements EventSubscriberInterface
             else {
                 $url = $this->router->generate('admin_two_factor_auth_set', [], UrlGeneratorInterface::ABSOLUTE_PATH);
             }
+
+            // 2段階認証の後に元の画面へ戻れるよう、開こうとした URL を保存する
+            $request = $event->getRequest();
+            if ($request->isMethod('GET') && !$request->isXmlHttpRequest()) {
+                $this->twoFactorAuthService->saveTargetPath($Member, $request->getRequestUri());
+            }
+
             $event->setController(fn () => new RedirectResponse($url, $status = 302));
         }
+    }
+
+    /**
+     * MCP のエンドポイント（/{admin_route}/mcp）へのリクエストかどうか。
+     */
+    private function isMcpEndpoint(Request $request): bool
+    {
+        $mcpPath = '/'.trim((string) $this->eccubeConfig->get('eccube_admin_route'), '/').'/mcp';
+        $pathInfo = $request->getPathInfo();
+
+        return $pathInfo === $mcpPath || str_starts_with($pathInfo, $mcpPath.'/');
     }
 
     /**
