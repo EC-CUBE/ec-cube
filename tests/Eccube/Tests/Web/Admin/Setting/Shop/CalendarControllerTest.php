@@ -98,7 +98,7 @@ final class CalendarControllerTest extends AbstractAdminWebTestCase
         $form = [
             '_token' => 'dummy',
             'title' => '昭和の日',
-            'holiday' => '2021-4-29',
+            'holiday' => '2021-04-29',
         ];
 
         $this->client->request(
@@ -122,7 +122,7 @@ final class CalendarControllerTest extends AbstractAdminWebTestCase
         $holiday = $Calendar->getHoliday();
         $this->assertInstanceOf(\DateTime::class, $holiday);
         $holiday->setTimezone(new \DateTimeZone('Asia/Tokyo'));
-        $this->actual = $holiday->format('Y-n-j');
+        $this->actual = $holiday->format('Y-m-d');
         $this->verify();
     }
 
@@ -133,7 +133,7 @@ final class CalendarControllerTest extends AbstractAdminWebTestCase
         $form = [
             '_token' => 'dummy',
             'title' => '憲法記念日',
-            'holiday' => '2021-5-3',
+            'holiday' => '2021-05-03',
         ];
 
         $this->client->request(
@@ -156,7 +156,7 @@ final class CalendarControllerTest extends AbstractAdminWebTestCase
         $holiday = $Calendar->getHoliday();
         $this->assertInstanceOf(\DateTime::class, $holiday);
         $holiday->setTimezone(new \DateTimeZone('Asia/Tokyo'));
-        $this->actual = $holiday->format('Y-n-j');
+        $this->actual = $holiday->format('Y-m-d');
         $this->verify();
     }
 }

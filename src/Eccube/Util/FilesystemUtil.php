@@ -28,4 +28,14 @@ class FilesystemUtil
 
         return number_format($size / 1024 ** $power, $decimals, '.', ',').' '.$units[$power];
     }
+
+    /**
+     * パスの先頭にある $prefix だけを $replacement に置き換える.
+     *
+     * str_replace() と違い、パスの途中に現れる同じ名前（例: /src/src/Eccube の 2 つ目の /src）は置き換えない.
+     */
+    public static function replacePathPrefix(string $path, string $prefix, string $replacement = ''): string
+    {
+        return str_starts_with($path, $prefix) ? $replacement.substr($path, strlen($prefix)) : $path;
+    }
 }
