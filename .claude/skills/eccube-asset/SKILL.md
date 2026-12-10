@@ -92,7 +92,7 @@ git status   # scss と css/*.css *.min.css *.map が両方出ていることを
 ## 実行・確認方法
 
 ```bash
-# ビルド（Docker 環境。AGENTS.md「アセットビルド」の手順）
+# ビルド（Docker 環境）
 docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.nodejs.yml \
   run --rm -T nodejs npm ci
 docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.nodejs.yml \

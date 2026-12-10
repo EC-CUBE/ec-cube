@@ -117,7 +117,7 @@ public function delete(Request $request, Example $Example): RedirectResponse
 ```bash
 vendor/bin/rector process --dry-run            # @Route→#[Route]、アノテ→PHP8属性、コンストラクタDI 等
 vendor/bin/phpstan analyse src                 # 型宣言・静的解析（level 6）
-vendor/bin/php-cs-fixer fix                     # PSR-12 整形・ライセンスヘッダ
+vendor/bin/php-cs-fixer fix                     # @Symfony ルールで整形・ライセンスヘッダ
 ```
 
 > `npm ci` で husky が有効になると、commit 時は `.husky/pre-commit` が php-cs-fixer で整形し、push 時は `.husky/pre-push` が rector(dry-run)→phpstan を実行する。対象範囲は各ツールの設定ファイル（`.php-cs-fixer.dist.php`・`rector.php`・`phpstan.neon.dist`）、実行環境の選び方・skip・迂回の方法は各 hook のコメントを参照。

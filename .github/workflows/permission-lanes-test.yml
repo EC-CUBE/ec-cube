@@ -21,7 +21,7 @@ jobs:
     ## compose のビルドとコンテナ内 composer install を含むため、 既存ワークフローと違い明示する
     timeout-minutes: 45
     env:
-      ## AGENTS.md に記載の 4 枚重ねと同じ構成。 以降の docker compose はすべてこれを見る
+      ## docs/permission-lanes.md に記載の 4 枚重ねと同じ構成。 以降の docker compose はすべてこれを見る
       COMPOSE_FILE: docker-compose.yml:docker-compose.dev.yml:docker-compose.pgsql.yml:docker-compose.permission-lanes.yml
       ## 他のジョブ (main.yml の php-versions) と同じ PHP で回す。
       ## 8.5 は opcache がコア組み込みのため docker-php-ext-install の対象から外す
