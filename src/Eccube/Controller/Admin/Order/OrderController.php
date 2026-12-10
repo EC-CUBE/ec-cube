@@ -52,7 +52,6 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\ConstraintViolationInterface;
-use Symfony\Component\Validator\ConstraintViolationListInterface;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 class OrderController extends AbstractController
@@ -186,12 +185,7 @@ class OrderController extends AbstractController
 
         $qb = $this->orderRepository->getQueryBuilderBySearchDataForAdmin($searchData);
 
-        // null を配列オフセットに使うのは PHP 8.5 で非推奨。null は '' として扱われるため挙動は変わらない
-        $sortKey = $searchData['sortkey'] ?? '';
-        $paginate_options = ['wrap-queries' => true];
-        if (empty($this->orderRepository::COLUMNS[$sortKey]) || $sortKey == 'order_status') {
-            $paginate_options = [];
-        }
+        $paginate_options = $this->createPaginateOptions($this->extractSortKey($searchData));
 
         $event = new EventArgs(
             [
@@ -300,8 +294,13 @@ class OrderController extends AbstractController
         // タイムアウトを無効にする.
         set_time_limit(0);
 
+        // 一覧画面と同じ paginate オプションを使う.
+        // sortkey は HiddenType なので, セッションに入っている値をそのまま参照できる.
+        $sortKey = $this->extractSortKey($this->session->get('eccube.admin.order.search', []));
+        $paginate_options = $this->createPaginateOptions($sortKey);
+
         $response = new StreamedResponse();
-        $response->setCallback(function () use ($request, $csvTypeId): void {
+        $response->setCallback(function () use ($request, $csvTypeId, $paginate_options): void {
             // CSV種別を元に初期化.
             $this->csvExportService->initCsvType($csvTypeId);
 
@@ -314,6 +313,7 @@ class OrderController extends AbstractController
 
             // データ行の出力.
             $this->csvExportService->setExportQueryBuilder($qb);
+            $this->csvExportService->setPaginateOptions($paginate_options);
             $this->csvExportService->exportData(function ($entity, $csvService) use ($request): void {
                 $Csvs = $csvService->getCsvs();
 
@@ -361,6 +361,38 @@ class OrderController extends AbstractController
         $response->headers->set('Content-Disposition', 'attachment; filename='.$fileName);
 
         return $response;
+    }
+
+    /**
+     * 検索条件からソートキーを取り出す.
+     *
+     * セッション由来の値も渡るため, 文字列以外は未指定として扱う.
+     * (null をそのまま配列オフセットに使うのは PHP 8.5 で非推奨)
+     */
+    private function extractSortKey(mixed $searchData): string
+    {
+        $sortKey = is_array($searchData) ? $searchData['sortkey'] ?? null : null;
+
+        return is_string($sortKey) ? $sortKey : '';
+    }
+
+    /**
+     * 受注一覧・受注CSV・配送CSVで共通の paginate オプションを組み立てる.
+     *
+     * 受注検索のクエリは Shipping と OrderItem を fetch join しているため, to-many 側の列
+     * (s.shipping_date, s.tracking_number, s.name01 等) でソートすると LimitSubqueryWalker が例外を投げる.
+     * wrap-queries を有効にするとサブクエリで包まれ, ソートを保ったまま解消できる.
+     * order_status は association (o.OrderStatus) をソート対象にするため, 従来どおり対象外とする.
+     *
+     * @return array<string, mixed>
+     */
+    private function createPaginateOptions(string $sortKey): array
+    {
+        if (empty($this->orderRepository::COLUMNS[$sortKey]) || $sortKey === 'order_status') {
+            return [];
+        }
+
+        return ['wrap-queries' => true];
     }
 
     /**
@@ -469,14 +501,11 @@ class OrderController extends AbstractController
         $trackingNumber = $request->get('tracking_number') ?? '';
         $trackingNumber = mb_convert_kana((string) $trackingNumber, 'a', 'utf-8');
 
-        /** @var ConstraintViolationListInterface $errors */
         $errors = $this->validator->validate(
             $trackingNumber,
             [
-                new Assert\Length(['max' => $this->eccubeConfig['eccube_stext_len']]),
-                new Assert\Regex(
-                    ['pattern' => '/^[0-9a-zA-Z-]+$/u', 'message' => trans('admin.order.tracking_number_error')]
-                ),
+                new Assert\Length(max: $this->eccubeConfig['eccube_stext_len']),
+                new Assert\Regex(pattern: '/^[0-9a-zA-Z-]+$/u', message: trans('admin.order.tracking_number_error')),
             ]
         );
 
@@ -589,7 +618,8 @@ class OrderController extends AbstractController
             ]);
         }
 
-        // TCPDF::Outputを実行するとプロパティが初期化されるため、ファイル名を事前に取得しておく
+        // ファイル名はページ数で決まる。出力前に取得する（4.3 の TCPDF は Output() で
+        // 文書を閉じてページ数を失ったため必須だった。現在の描画器は出力しても状態を保つ）
         $pdfFileName = $this->orderPdfService->getPdfFileName();
 
         // ダウンロードする

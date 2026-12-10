@@ -19,7 +19,7 @@ file that was distributed with this source code.
 
 {% block stylesheet %}
     <style>
-        /* ネイティブの resize handle が見えるように overflow を制限 */
+        /* エディタの高さをドラッグで変更できるようにする (CSS の resize は overflow: visible では効かない) */
         #editor {
             resize: vertical;
             overflow: hidden;
@@ -42,14 +42,10 @@ file that was distributed with this source code.
             showInvisibles: true
         });
 
-        // CSS resize: vertical によるサイズ変更に追従させる
-        var editorEl = document.getElementById('editor');
-        if (editorEl && typeof ResizeObserver !== 'undefined') {
-            var resizeObserver = new ResizeObserver(function() {
-                editor.resize();
-            });
-            resizeObserver.observe(editorEl);
-        }
+        // 高さの変更を ace に伝える
+        new ResizeObserver(function () {
+            editor.resize();
+        }).observe(document.getElementById('editor'));
 
         var blockForm = document.getElementById('content_block_form');
         if (blockForm) {
@@ -166,7 +162,7 @@ file that was distributed with this source code.
                     <div class="col-6">
                         <div id="ex-conversion-action" class="row align-items-center justify-content-end">
                             <div class="col-auto">
-                                <button class="btn btn-ec-conversion px-5" type="submit">{{ 'admin.common.registration'|trans }}</button>
+                                <button class="btn btn-ec-conversion px-5" type="submit"{% if isReadOnlyScreen|default(false) %} disabled{% endif %}>{{ 'admin.common.registration'|trans }}</button>
                             </div>
                         </div>
                     </div>

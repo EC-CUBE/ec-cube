@@ -189,10 +189,12 @@ class Order extends AbstractEntity implements PurchaseInterface, ItemHolderInter
                 continue;
             }
 
-            // totalPrice * (rate / (100 + rate))
+            // totalPrice * rate / (100 + rate)
+            // 比率 rate / (100 + rate) を先に求めると小数 6 桁で切り捨てられ, 真値より小さくなる.
+            // 真値が整数のとき (切り捨て設定で税込 110 円・税率 10% 等) に 1 円少なくなるため, 先に掛けてから割る.
+            // refs https://github.com/EC-CUBE/ec-cube/issues/7279
             $rateStr = $rate;
-            $taxRate = bcdiv($rateStr, bcadd('100', $rateStr, 6), 6);
-            $value = bcmul($totalPrice, $taxRate, 6);
+            $value = bcdiv(bcmul($totalPrice, $rateStr, 6), bcadd('100', $rateStr, 6), 6);
 
             $tax[$rate] = TaxRuleService::roundByRoundingType(
                 $value,
@@ -280,7 +282,7 @@ class Order extends AbstractEntity implements PurchaseInterface, ItemHolderInter
             }
         }
 
-        return count($Shippings) > 1 ? true : false;
+        return count($Shippings) > 1;
     }
 
     /**
@@ -399,7 +401,7 @@ class Order extends AbstractEntity implements PurchaseInterface, ItemHolderInter
     private ?string $discount = '0';
 
     #[ORM\Column(name: 'delivery_fee_total', type: Types::DECIMAL, precision: 12, scale: 2, options: ['unsigned' => true, 'default' => 0])]
-    private ?string $delivery_fee_total = '0';
+    private ?string $delivery_fee_total;
 
     #[ORM\Column(name: 'charge', type: Types::DECIMAL, precision: 12, scale: 2, options: ['unsigned' => true, 'default' => 0])]
     private ?string $charge = '0';
@@ -894,8 +896,6 @@ class Order extends AbstractEntity implements PurchaseInterface, ItemHolderInter
      * Set deliveryFeeTotal.
      *
      * @param string $deliveryFeeTotal
-     *
-     * @return $this
      */
     #[\Override]
     public function setDeliveryFeeTotal($deliveryFeeTotal): static
@@ -918,8 +918,6 @@ class Order extends AbstractEntity implements PurchaseInterface, ItemHolderInter
      * Set charge.
      *
      * @param string $charge
-     *
-     * @return $this
      */
     #[\Override]
     public function setCharge($charge): static
@@ -941,8 +939,6 @@ class Order extends AbstractEntity implements PurchaseInterface, ItemHolderInter
      * Set tax.
      *
      * @param string $tax
-     *
-     * @return $this
      *
      * @deprecated 明細ごとに集計した税額と差異が発生する場合があるため非推奨
      */
@@ -1122,8 +1118,6 @@ class Order extends AbstractEntity implements PurchaseInterface, ItemHolderInter
 
     /**
      * Set currencyCode.
-     *
-     * @return $this
      */
     public function setCurrencyCode(?string $currencyCode = null): static
     {
@@ -1137,9 +1131,6 @@ class Order extends AbstractEntity implements PurchaseInterface, ItemHolderInter
         return $this->complete_message;
     }
 
-    /**
-     * @return $this
-     */
     public function setCompleteMessage(?string $complete_message = null): static
     {
         $this->complete_message = $complete_message;
@@ -1147,9 +1138,6 @@ class Order extends AbstractEntity implements PurchaseInterface, ItemHolderInter
         return $this;
     }
 
-    /**
-     * @return $this
-     */
     public function appendCompleteMessage(?string $complete_message = null): static
     {
         $this->complete_message .= $complete_message;
@@ -1278,8 +1266,7 @@ class Order extends AbstractEntity implements PurchaseInterface, ItemHolderInter
      */
     public function getShippings(): Collection
     {
-        $criteria = Criteria::create()
-            ->orderBy(['name01' => Criteria::ASC, 'name02' => Criteria::ASC, 'id' => Criteria::ASC]);
+        $criteria = Criteria::create()->orderBy(['name01' => \Doctrine\Common\Collections\Order::Ascending, 'name02' => \Doctrine\Common\Collections\Order::Ascending, 'id' => \Doctrine\Common\Collections\Order::Ascending]);
 
         /** @var PersistentCollection<int,Shipping> $Shippings */
         $Shippings = $this->Shippings;

@@ -37,6 +37,7 @@ class DeliveryTimeType extends AbstractType
     {
         $builder
             ->add('delivery_time', TextType::class, [
+                'empty_data' => '',
                 'label' => false,
                 'attr' => [
                     'placeholder' => 'common.select',
@@ -77,14 +78,5 @@ class DeliveryTimeType extends AbstractType
                 ->createQueryBuilder('dt')
                 ->orderBy('dt.sort_no', 'ASC'),
         ]);
-    }
-
-    /**
-     * {@inheritdoc}
-     */
-    #[\Override]
-    public function getBlockPrefix(): string
-    {
-        return 'delivery_time';
     }
 }

@@ -82,8 +82,7 @@ file that was distributed with this source code.
                             block.prev.parentNode.insertBefore(block.current, block.prev);
                             var instance = bootstrap.Popover.getInstance(popoverTarget);
                             if (instance) instance.hide();
-                            var sortable = block.current.closest('.ui-sortable');
-                            if (sortable) window.updateUpDown(sortable);
+                            window.updateUpDown(block.current.parentNode);
                         }
                     });
                 }
@@ -96,8 +95,7 @@ file that was distributed with this source code.
                             block.next.parentNode.insertBefore(block.current, block.next.nextSibling);
                             var instance = bootstrap.Popover.getInstance(popoverTarget);
                             if (instance) instance.hide();
-                            var sortable = block.current.closest('.ui-sortable');
-                            if (sortable) window.updateUpDown(sortable);
+                            window.updateUpDown(block.current.parentNode);
                         }
                     });
                 }
@@ -367,7 +365,7 @@ file that was distributed with this source code.
                                         <div class="d-block border border-ec-gray">
                                             {% set target_id = constant('Eccube\\Entity\\Layout::TARGET_ID_HEAD') %}
                                             <div id="position_{{ target_id }}"
-                                                 class="d-block p-3 border border-ec-gray border-top-0 border-end-0 border-start-0 ui-sortable">
+                                                 class="d-block p-3 border border-ec-gray border-top-0 border-end-0 border-start-0">
                                                 <p class="fw-bold mb-2">{{ 'admin.content.layout_section__head'|trans }}</p>
                                                 {% for BlockPosition in Layout.getBlockPositionsByTargetId(target_id) %}
                                                     {{ include('@admin/Content/layout_block.twig') }}
@@ -378,7 +376,7 @@ file that was distributed with this source code.
                                             </div>
                                             {% set target_id = constant('Eccube\\Entity\\Layout::TARGET_ID_BODY_AFTER') %}
                                             <div id="position_{{ target_id }}"
-                                                 class="d-block p-3 border border-ec-gray border-top-0 border-end-0 border-start-0 ui-sortable">
+                                                 class="d-block p-3 border border-ec-gray border-top-0 border-end-0 border-start-0">
                                                 <p class="fw-bold mb-2">{{ 'admin.content.layout_section__body_after'|trans }}</p>
                                                 {% for BlockPosition in Layout.getBlockPositionsByTargetId(target_id) %}
                                                     {{ include('@admin/Content/layout_block.twig') }}
@@ -389,7 +387,7 @@ file that was distributed with this source code.
                                             </div>
                                             {% set target_id = constant('Eccube\\Entity\\Layout::TARGET_ID_HEADER') %}
                                             <div id="position_{{ target_id }}"
-                                                 class="d-block p-3 border border-ec-gray border-top-0 border-end-0 border-start-0 ui-sortable">
+                                                 class="d-block p-3 border border-ec-gray border-top-0 border-end-0 border-start-0">
                                                 <p class="fw-bold mb-2">{{ 'admin.content.layout_section__header'|trans }}</p>
                                                 {% for BlockPosition in Layout.getBlockPositionsByTargetId(target_id) %}
                                                     {{ include('@admin/Content/layout_block.twig') }}
@@ -400,7 +398,7 @@ file that was distributed with this source code.
                                             </div>
                                             {% set target_id = constant('Eccube\\Entity\\Layout::TARGET_ID_CONTENTS_TOP') %}
                                             <div id="position_{{ target_id }}"
-                                                 class="d-block p-3 border border-ec-gray border-top-0 border-end-0 border-start-0 ui-sortable">
+                                                 class="d-block p-3 border border-ec-gray border-top-0 border-end-0 border-start-0">
                                                 <p class="fw-bold mb-2">{{ 'admin.content.layout_section__contents_top'|trans }}</p>
                                                 {% for BlockPosition in Layout.getBlockPositionsByTargetId(target_id) %}
                                                     {{ include('@admin/Content/layout_block.twig') }}
@@ -414,7 +412,7 @@ file that was distributed with this source code.
                                                     <div class="col align-items-start p-3 border border-ec-gray border-top-0 border-start-0">
                                                         {% set target_id = constant('Eccube\\Entity\\Layout::TARGET_ID_SIDE_LEFT') %}
                                                         <div id="position_{{ target_id }}"
-                                                             class="d-block ui-sortable">
+                                                             class="d-block">
                                                             <p class="fw-bold mb-2">{{ 'admin.content.layout_section__side_left'|trans }}</p>
                                                             {% for BlockPosition in Layout.getBlockPositionsByTargetId(target_id) %}
                                                                 {{ include('@admin/Content/layout_block.twig') }}
@@ -428,7 +426,7 @@ file that was distributed with this source code.
                                                         <div class="d-block h-100">
                                                             {% set target_id = constant('Eccube\\Entity\\Layout::TARGET_ID_MAIN_TOP') %}
                                                             <div id="position_{{ target_id }}"
-                                                                 class="d-block p-3 border border-ec-gray border-top-0 border-start-0 border-end-0 ui-sortable">
+                                                                 class="d-block p-3 border border-ec-gray border-top-0 border-start-0 border-end-0">
                                                                 <p class="fw-bold mb-2">{{ 'admin.content.layout_section__main_top'|trans }}</p>
                                                                 {% for BlockPosition in Layout.getBlockPositionsByTargetId(target_id) %}
                                                                     {{ include('@admin/Content/layout_block.twig') }}
@@ -444,7 +442,7 @@ file that was distributed with this source code.
                                                             </div>
                                                             {% set target_id = constant('Eccube\\Entity\\Layout::TARGET_ID_MAIN_BOTTOM') %}
                                                             <div id="position_{{ target_id }}"
-                                                                 class="d-block p-3 border border-ec-gray border-top-0 border-start-0 border-end-0 ui-sortable">
+                                                                 class="d-block p-3 border border-ec-gray border-top-0 border-start-0 border-end-0">
                                                                 <p class="fw-bold mb-2">{{ 'admin.content.layout_section__main_bottom'|trans }}</p>
                                                                 {% for BlockPosition in Layout.getBlockPositionsByTargetId(target_id) %}
                                                                     {{ include('@admin/Content/layout_block.twig') }}
@@ -458,7 +456,7 @@ file that was distributed with this source code.
                                                     <div class="col align-items-start ps-0 border border-ec-gray border-top-0 border-start-0 border-end-0">
                                                         {% set target_id = constant('Eccube\\Entity\\Layout::TARGET_ID_SIDE_RIGHT') %}
                                                         <div id="position_{{ target_id }}"
-                                                             class="d-block p-3 h-100 ui-sortable">
+                                                             class="d-block p-3 h-100">
                                                             <p class="fw-bold mb-2">{{ 'admin.content.layout_section__side_right'|trans }}</p>
                                                             {% for BlockPosition in Layout.getBlockPositionsByTargetId(target_id) %}
                                                                 {{ include('@admin/Content/layout_block.twig') }}
@@ -473,7 +471,7 @@ file that was distributed with this source code.
                                             <div class="d-block border border-ec-gray border-top-0 border-end-0 border-start-0">
                                                 {% set target_id = constant('Eccube\\Entity\\Layout::TARGET_ID_CONTENTS_BOTTOM') %}
                                                 <div id="position_{{ target_id }}"
-                                                     class="d-block p-3 ui-sortable">
+                                                     class="d-block p-3">
                                                     <p class="fw-bold mb-2">{{ 'admin.content.layout_section__contents_bottom'|trans }}</p>
                                                     {% for BlockPosition in Layout.getBlockPositionsByTargetId(target_id) %}
                                                         {{ include('@admin/Content/layout_block.twig') }}
@@ -486,7 +484,7 @@ file that was distributed with this source code.
                                             <div class="d-block border border-ec-gray border-top-0 border-end-0 border-start-0">
                                                 {% set target_id = constant('Eccube\\Entity\\Layout::TARGET_ID_FOOTER') %}
                                                 <div id="position_{{ target_id }}"
-                                                     class="d-block p-3 ui-sortable">
+                                                     class="d-block p-3">
                                                     <p class="fw-bold mb-2">{{ 'admin.content.layout_section__footer'|trans }}</p>
                                                     {% for BlockPosition in Layout.getBlockPositionsByTargetId(target_id) %}
                                                         {{ include('@admin/Content/layout_block.twig') }}
@@ -499,7 +497,7 @@ file that was distributed with this source code.
                                             <div class="d-block border border-ec-gray border-top-0 border-end-0 border-start-0">
                                                 {% set target_id = constant('Eccube\\Entity\\Layout::TARGET_ID_DRAWER') %}
                                                 <div id="position_{{ target_id }}"
-                                                     class="d-block p-3 ui-sortable">
+                                                     class="d-block p-3">
                                                     <p class="fw-bold mb-2">{{ 'admin.content.layout_section__drawer'|trans }}</p>
                                                     {% for BlockPosition in Layout.getBlockPositionsByTargetId(target_id) %}
                                                         {{ include('@admin/Content/layout_block.twig') }}
@@ -512,7 +510,7 @@ file that was distributed with this source code.
                                             <div class="d-block">
                                                 {% set target_id = constant('Eccube\\Entity\\Layout::TARGET_ID_CLOSE_BODY_BEFORE') %}
                                                 <div id="position_{{ target_id }}"
-                                                     class="d-block p-3 border-top-0 border-end-0 border-start-0 ui-sortable">
+                                                     class="d-block p-3 border-top-0 border-end-0 border-start-0">
                                                     <p class="fw-bold mb-2">{{ 'admin.content.layout_section__close_body_before'|trans }}</p>
                                                     {% for BlockPosition in Layout.getBlockPositionsByTargetId(target_id) %}
                                                         {{ include('@admin/Content/layout_block.twig') }}
@@ -539,7 +537,7 @@ file that was distributed with this source code.
                                         {% endif %}
                                         <div id="unused-block" class="d-block border border-ec-gray">
                                             {% set unused_target_id = constant('Eccube\\Entity\\Layout::TARGET_ID_UNUSED') %}
-                                            <div id="position_{{ unused_target_id }}" class="d-block p-3 ui-sortable">
+                                            <div id="position_{{ unused_target_id }}" class="d-block p-3">
                                                 <p class="fw-bold mb-2">{{ 'admin.content.layout_section__unused'|trans }}</p>
                                                 <div class="mb-3">
                                                     <div class="row">

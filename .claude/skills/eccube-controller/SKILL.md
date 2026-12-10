@@ -1,11 +1,11 @@
 ---
 name: eccube-controller
-description: EC-CUBE 4.4 のコントローラを実装・改修するときの責務分離規約。「コントローラを作って」「アクションを追加して」「このコントローラを直して」「ルーティングを追加して」などと言われたとき、または src/Eccube/Controller・app/Customize/Controller 配下を作成・編集するときに使用する。Fat コントローラを避け業務ロジックを Service へ寄せるための規約。
+description: EC-CUBE 4.4 のコントローラを実装・改修するときの責務分離規約。「コントローラを作って」「アクションを追加して」「このコントローラを直して」「ルーティングを追加して」などと言われたとき、またはコントローラを作成・編集するとき（コア・app/Customize・プラグインのいずれでも）に使用する。Fat コントローラを避け業務ロジックを Service へ寄せるための規約。
 ---
 
 # Controller 規約 — 責務分離と Fat 化防止（EC-CUBE 4.4）
 
-**対象**: `src/Eccube/Controller/**/*.php`, `app/Customize/Controller/**/*.php`
+**対象**: `src/Eccube/Controller/**/*.php`, `app/Customize/Controller/**/*.php`, `app/Plugin/*/Controller/**/*.php`
 **前提**: Symfony 7.4 / PHP 8.2+
 
 > 目的: コントローラを「HTTP の入出力変換」に徹した薄い層に保ち、業務ロジックは Service へ寄せる。
@@ -122,20 +122,7 @@ vendor/bin/php-cs-fixer fix                     # PSR-12 整形・ライセン�
 
 > `.husky/pre-commit`（PR #6761）がマージされれば、staged な `.php` を含む commit 時に rector(dry-run)→phpstan→php-cs-fixer が自動実行される想定。
 
-## よくある間違い（責務・セキュリティの判断）
+## よくある間違い
 
-整形・変換系（`@Route`→`#[Route]` 等）は上記ツールが扱うのでここでは挙げない。**ツールでは判断できない**観点だけ:
-
-- ❌ コントローラ内に金額/在庫/送料の計算ロジック → ✅ Service に移し、コントローラは結果を受け取るだけ
-- ❌ アクション内で `$em->persist()`/`$em->flush()` を直書きして業務処理 → ✅ Service のメソッドに集約
-- ❌ 複数アクションに同じ処理をコピペ → ✅ Service の 1 メソッドに共通化
-- ❌ 具象クラス型ヒントで密結合 → ✅ インターフェース型ヒント＋コンストラクタ DI
-- ❌ 削除/Ajax 等の状態変更でトークン未検証 → ✅ `$this->isTokenValid()` を呼ぶ（GET 以外）
-- ❌ `$this->isTokenValid();`（戻り値を捨てた bare 呼び出し）を「CSRF 未検証」と誤読 → ✅ 無効時は `AccessDeniedHttpException` を投げ戻り値は常に true。bare 呼び出しで検証は成立し、`if (!isTokenValid())` の false 分岐はデッドコード
-- ❌ `#[Template]` 付きアクションの「エラー時に再描画される」を前提にレビュー判断 → ✅ `#[Template]` は配列を返したときのみ engage。Response/Redirect を返すパス（例: フォーム失敗で `redirectToRoute`）では描画されない
-- ❌ 管理アクションを `%eccube_admin_route%` 配下以外に置く → ✅ admin ファイアウォール配下に置く
-- ❌ 同一アクションで `executePurchaseFlow()` を複数回呼ぶとき 2 回目以降の `FlowResult` を無視する → ✅ 毎回 `hasError()`/`hasWarning()` の分岐を 1 回目と同じに揃える（共通化可）
-
----
-
-実装・改修後は、Skill `eccube-review-responsibility` で責務分離を点検すること。
+このレイヤの「よくある間違い」は [`eccube-pre-impl`](../eccube-pre-impl/SKILL.md) の「コントローラ」節に集約している。
+全レイヤの注意を 1 か所で読めるようにするため、ここには重複して置かない。

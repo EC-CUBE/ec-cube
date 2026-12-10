@@ -54,18 +54,40 @@ PR では以下が GitHub Actions で走る。**同じものを手元で先に�
 | リファクタ規約（`rector.yml`） | `vendor/bin/rector process --dry-run --ansi --config=rector.php` | `vendor/bin/rector process`（差分適用） |
 | ユニットテスト（`unit-test.yml`） | `vendor/bin/phpunit`（一部グループは分割実行） | 変更に関係するテストを `vendor/bin/phpunit <path>` |
 
-- このほか **E2E（`e2e-test.yml`）・プラグインテスト（`plugin-test.yml`）・セキュリティスキャン（zaproxy/vaddy）** が走る。重いので CI に任せてよいが、落ちたら該当ジョブのログを読む。
+- このほか **E2E（`e2e-test.yml`）・プラグインテスト（`plugin-test.yml`）・セキュリティスキャン（zaproxy）** が走る。重いので CI に任せてよいが、落ちたら該当ジョブのログを読む。
 - **rector は関門になりやすい**（PHP/Symfony/Doctrine の機械的な現代化を強制）。`--dry-run` で出た差分は基本そのまま適用する。
+
+### push 時に走る git フック
+
+CI とは別に、リポジトリの **`.husky/pre-push` が push のたびに rector（全体走査）と `phpstan analyze src/` を実行する**。
+変更ファイルに絞った確認だけで済ませていると、ここで初めて落ちる。実行環境は自動判定で、
+ec-cube コンテナが起動していれば `docker compose exec`、無ければホストの `vendor/bin` を使う
+（`ECCUBE_HOOK_RUNNER=docker|host|skip` で明示指定、`HUSKY=0 git push` でバイパスできる）。
+`rector.php` は dev の Symfony コンテナ XML を参照するため、fresh clone や `cache:clear` 直後の
+push では**フックが先に `bin/console cache:clear --env=dev` を実行する**（XML が無いと rector が
+全ファイル read error で落ちるため）。初回 push が長いのはこれが理由で、異常ではない。
+
+**変更していないファイルでこのフックが落ちたら、まず `vendor/` が `composer.lock` とずれていないか疑う。**
+`composer install` で同期すれば直るケースが 2 つある。
+
+- **依存のバージョンずれ**: 古い base のブランチから 4.4 を取り込んだ直後など、`vendor/` が旧バージョンのまま。
+  例えば Doctrine DBAL 3 系が残っていると、DBAL 4 の API（`createComparator(ComparatorConfig)` 等）を
+  「引数が多い」と誤検出して rector が差分を出す。**この指摘を機械的に適用すると意図した実装を壊す**。
+- **クラスマップの陳腐化**: ファイル移動を含むマージの後、`vendor/composer/autoload_classmap.php` が旧パスを
+  指し続け、rector が自作ルールを解決できず `Expected an existing class name` で即死する。
+  `composer dump-autoload`（または `composer install`）で再生成する。
+
+判断の拠り所は **CI が同じゲートで緑かどうか**。CI は毎回クリーンインストールするため、
+「CI は緑でローカル pre-push だけ赤」なら環境ずれとみなしてよい。
 
 ## よくある間違い
 
 - ❌ `master` や旧バージョンブランチ宛に PR → ✅ base は `4.4`
-- ❌ 新規 PHP ファイルにライセンスヘッダ無し → ✅ 上記ヘッダを先頭に付ける（cs-fixer が落とす）
 - ❌ cs-fixer / phpstan / rector をローカルで回さず push → ✅ push 前に 4 ゲートを通す
 - ❌ 機能追加なのにテスト無し / 既存テストを壊す → ✅ テストを伴わせ、関連テストを実行
 - ❌ マイナー互換を壊す変更（既存シグネチャ・フック・CSV 仕様の変更）を含める → ✅ 互換チェックリストを確認し、壊す場合は別途相談
 - ❌ PR テンプレートの節を空のまま提出 → ✅ 概要・方針・テスト範囲・互換性チェックを埋める
-- ❌ `@deprecated` な public API・定数の削除を `src/` と PHPUnit の grep だけで「呼び出し元なし」と判定 → ✅ `e2e/`（Playwright の globalSetup が実行する `setup-fixtures.php`）と `codeception/`（VAddy スキャンが `codecept -g vaddy` を実行）も走査対象に含め、全ツリー `git grep` で 0 件を確認する
+- ❌ `@deprecated` の削除可否を `src/` と PHPUnit の grep だけで判定 → ✅ `e2e/` も実行される。全ツリー `git grep` で 0 件を確認する
 
 ## 実行・確認方法
 

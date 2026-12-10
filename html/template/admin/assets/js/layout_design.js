@@ -10,8 +10,8 @@
 */
 
 /**
- * position_* コンテナ内のブロック並び順メタデータを更新する.
- * layout.twig から window.updateUpDown として参照される.
+ * セクション (#position_*) 内のブロックの hidden input (配置先・並び順) を DOM の順序に合わせる.
+ * layout.twig のコンテキストメニューからも window.updateUpDown として呼ばれる.
  */
 var updateUpDown = function(sortable) {
     var blocks = Array.from(sortable.children).filter(function(el) {
@@ -34,6 +34,17 @@ var updateUpDown = function(sortable) {
 };
 window.updateUpDown = updateUpDown;
 
+// ブロックが無いセクションには「ドラッグ&ドロップしてください」の案内を表示する
+var togglePlaceholder = function(sortable) {
+    var placeholders = sortable.querySelectorAll(':scope > .target-placeholder');
+    if (sortable.querySelectorAll(':scope > .block').length > 0) {
+        placeholders.forEach(function(ph) { ph.remove(); });
+    } else if (placeholders.length === 0) {
+        var tpl = document.getElementById('target-placeholder');
+        if (tpl) sortable.insertAdjacentHTML('beforeend', tpl.innerHTML);
+    }
+};
+
 document.addEventListener('DOMContentLoaded', function() {
     // `window.els` is defined in layout.twig (array of CSS selectors like ['#position_1', ...])
     if (!window.els || !window.els.length) return;
@@ -46,38 +57,18 @@ document.addEventListener('DOMContentLoaded', function() {
 
     containers.forEach(function(container) {
         Sortable.create(container, {
+            // 同じ group のセクション間でブロックを移動できる
             group: 'layout-blocks',
             draggable: '.block',
             ghostClass: 'placeholder',
             animation: 150,
             onEnd: function(evt) {
-                var to   = evt.to;
-                var from = evt.from;
-
-                // 移動先のプレースホルダーを管理
-                if (to.querySelectorAll(':scope > .block').length > 0) {
-                    to.querySelectorAll(':scope > .target-placeholder').forEach(function(ph) {
-                        ph.remove();
-                    });
-                } else {
-                    var tpl = document.getElementById('target-placeholder');
-                    if (tpl) to.insertAdjacentHTML('beforeend', tpl.innerHTML);
+                togglePlaceholder(evt.from);
+                togglePlaceholder(evt.to);
+                updateUpDown(evt.to);
+                if (evt.from !== evt.to) {
+                    updateUpDown(evt.from);
                 }
-
-                // 移動元のプレースホルダーを管理 (別コンテナへ移動した場合)
-                if (from !== to) {
-                    if (from.querySelectorAll(':scope > .block').length > 0) {
-                        from.querySelectorAll(':scope > .target-placeholder').forEach(function(ph) {
-                            ph.remove();
-                        });
-                    } else {
-                        var tpl = document.getElementById('target-placeholder');
-                        if (tpl) from.insertAdjacentHTML('beforeend', tpl.innerHTML);
-                    }
-                    updateUpDown(from);
-                }
-
-                updateUpDown(to);
             }
         });
     });

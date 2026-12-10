@@ -45,9 +45,6 @@ use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
  */
 abstract class EccubeTestCase extends WebTestCase
 {
-    /** MailCatcher の URL. */
-    public const MAILCATCHER_URL = 'http://127.0.0.1:1080/';
-
     protected $actual;
     protected $expected;
 
@@ -86,8 +83,6 @@ abstract class EccubeTestCase extends WebTestCase
      * Faker を生成する.
      *
      * @param string $locale ロケールを指定する. デフォルト ja_JP
-     *
-     * @return \Faker\Generator
      *
      * @see https://github.com/fzaninotto/Faker
      */

@@ -74,6 +74,7 @@ class OrderItemType extends AbstractType
     {
         $builder
             ->add('product_name', TextType::class, [
+                'empty_data' => '',
                 'constraints' => [
                     new Assert\NotBlank(),
                     new Assert\Length(max: $this->eccubeConfig['eccube_mtext_len']),
@@ -296,15 +297,6 @@ class OrderItemType extends AbstractType
         $resolver->setDefaults([
             'data_class' => OrderItem::class,
         ]);
-    }
-
-    /**
-     * {@inheritdoc}
-     */
-    #[\Override]
-    public function getBlockPrefix(): string
-    {
-        return 'order_item';
     }
 
     protected function addErrorsIfExists(FormInterface $form, ConstraintViolationListInterface $errors): void

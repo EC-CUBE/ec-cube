@@ -15,17 +15,15 @@ namespace Eccube\Controller\Admin\Content;
 
 use Eccube\Controller\AbstractController;
 use Eccube\Entity\Page;
-use Eccube\Entity\PageLayout;
 use Eccube\Event\EccubeEvents;
 use Eccube\Event\EventArgs;
 use Eccube\Form\Type\Admin\MainEditType;
 use Eccube\Repository\Master\DeviceTypeRepository;
 use Eccube\Repository\PageLayoutRepository;
 use Eccube\Repository\PageRepository;
+use Eccube\Service\Content\PageContentService;
 use Eccube\Util\CacheUtil;
-use Eccube\Util\StringUtil;
 use Symfony\Bridge\Twig\Attribute\Template;
-use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
@@ -36,7 +34,7 @@ class PageController extends AbstractController
     /**
      * PageController constructor.
      */
-    public function __construct(protected PageRepository $pageRepository, protected PageLayoutRepository $pageLayoutRepository, protected DeviceTypeRepository $deviceTypeRepository, private readonly Environment $twig, private readonly CacheUtil $cacheUtil)
+    public function __construct(protected PageRepository $pageRepository, protected PageLayoutRepository $pageLayoutRepository, protected DeviceTypeRepository $deviceTypeRepository, private readonly Environment $twig, private readonly CacheUtil $cacheUtil, private readonly PageContentService $pageContentService)
     {
     }
 
@@ -73,8 +71,6 @@ class PageController extends AbstractController
     #[Template(template: '@admin/Content/page_edit.twig')]
     public function edit(Request $request, $id = null): RedirectResponse|array
     {
-        $this->addInfoOnce('admin.common.restrict_file_upload_info', 'admin');
-
         if (null === $id) {
             $Page = $this->pageRepository->newPage();
         } else {
@@ -99,20 +95,16 @@ class PageController extends AbstractController
 
         // 更新時
         $fileName = null;
-        $namespace = '@user_data/';
         $PrevPage = clone $Page;
         if ($id) {
             // 編集不可ページはURL、ページ名、ファイル名を保持
             if ($Page->getEditType() >= Page::EDIT_TYPE_DEFAULT) {
                 $isUserDataPage = false;
-                $namespace = '';
             }
-            // テンプレートファイルの取得
-            $source = $this->twig->getLoader()
-                ->getSourceContext($namespace.$Page->getFileName().'.twig')
-                ->getCode();
-
-            $form->get('tpl_data')->setData($source);
+            // テンプレートの取得は Service に委譲する. 配置先の判定
+            // (@PluginCode / user_data / テーマ) をコントローラと二重に持つと,
+            // 名前空間付きのファイル名へ @user_data/ を重ねて 500 になる.
+            $form->get('tpl_data')->setData($this->pageContentService->readTemplate($Page));
 
             $fileName = $Page->getFileName();
         } elseif ($request->getMethod() === 'GET' && !$form->isSubmitted()) {
@@ -133,65 +125,18 @@ class PageController extends AbstractController
                     ->setFileName($PrevPage->getFileName())
                     ->setName($Page->getName());
             }
-            // DB登録
-            $this->entityManager->persist($Page);
-            $this->entityManager->flush();
-
-            // ファイル生成・更新
-            if ($isUserDataPage) {
-                $templatePath = $this->getParameter('eccube_theme_user_data_dir');
-            } else {
-                $templatePath = $this->getParameter('eccube_theme_front_dir');
-            }
-            $filePath = $templatePath.'/'.$Page->getFileName().'.twig';
-
-            $fs = new Filesystem();
-            $pageData = $form->get('tpl_data')->getData();
-            $pageData = StringUtil::convertLineFeed($pageData);
-            $fs->dumpFile($filePath, $pageData);
-
-            // 更新でファイル名を変更した場合、以前のファイルを削除
-            if ($Page->getFileName() != $fileName && !is_null($fileName)) {
-                $oldFilePath = $templatePath.'/'.$fileName.'.twig';
-                if ($fs->exists($oldFilePath)) {
-                    $fs->remove($oldFilePath);
-                }
-            }
-
-            foreach ($Page->getPageLayouts() as $PageLayout) {
-                $Page->removePageLayout($PageLayout);
-                $this->entityManager->remove($PageLayout);
-                $this->entityManager->flush();
-            }
-
-            $Layout = $form['PcLayout']->getData();
-            $LastPageLayout = $this->pageLayoutRepository->findOneBy([], ['sort_no' => 'DESC']);
-            $sortNo = $LastPageLayout->getSortNo();
-
-            if ($Layout) {
-                $PageLayout = new PageLayout();
-                $PageLayout->setLayoutId($Layout->getId());
-                $PageLayout->setLayout($Layout);
-                $PageLayout->setPageId($Page->getId());
-                $PageLayout->setSortNo($sortNo++);
-                $PageLayout->setPage($Page);
-
-                $this->entityManager->persist($PageLayout);
-                $this->entityManager->flush();
-            }
-
-            $Layout = $form['SpLayout']->getData();
-            if ($Layout) {
-                $PageLayout = new PageLayout();
-                $PageLayout->setLayoutId($Layout->getId());
-                $PageLayout->setLayout($Layout);
-                $PageLayout->setPageId($Page->getId());
-                $PageLayout->setSortNo($sortNo++);
-                $PageLayout->setPage($Page);
-
-                $this->entityManager->persist($PageLayout);
-                $this->entityManager->flush();
-            }
+            // DB 登録とテンプレートファイルの生成は Service に委譲する
+            $result = $this->pageContentService->save(
+                $Page,
+                (string) $form->get('tpl_data')->getData(),
+                $form['PcLayout']->getData(),
+                $form['SpLayout']->getData(),
+                $fileName
+            );
+            $templatePath = $this->pageContentService->getTemplateDir($Page);
+            // 本文が変わらないとテンプレートは書き出されないため, イベントには
+            // 書き込み結果ではなく書き込み先のパスを渡す
+            $filePath = $this->pageContentService->getFilePath($Page);
 
             $event = new EventArgs(
                 [
@@ -209,17 +154,20 @@ class PageController extends AbstractController
             // キャッシュの削除
             $this->cacheUtil->clearTwigCache();
             $this->cacheUtil->clearDoctrineCache();
+            if ($result->containerRebuildRequired) {
+                // twig の名前空間に上書き用ディレクトリを登録するため, コンテナを作り直す.
+                // 登録済みなら不要なので, まだ登録されていないときだけに絞る
+                $this->cacheUtil->clearCache();
+            }
 
             return $this->redirectToRoute('admin_content_page_edit', ['id' => $Page->getId()]);
         }
 
-        if ($isUserDataPage) {
-            $templatePath = $this->getParameter('eccube_theme_user_data_dir');
-            $url = '';
-        } else {
-            $templatePath = $this->getParameter('eccube_theme_front_dir');
-            $url = $this->router->getRouteCollection()->get($PrevPage->getUrl())->getPath();
-        }
+        // 配置先の判定は Service が持つ (@PluginCode のページは app/template/plugin へ置く)
+        $templatePath = $this->pageContentService->getTemplateDir($PrevPage);
+        $url = $isUserDataPage
+            ? ''
+            : $this->router->getRouteCollection()->get($PrevPage->getUrl())->getPath();
         $projectDir = $this->getParameter('kernel.project_dir');
         $templatePath = str_replace($projectDir.'/', '', $templatePath);
 
@@ -254,14 +202,7 @@ class PageController extends AbstractController
 
         // ユーザーが作ったページのみ削除する
         if ($Page->getEditType() == Page::EDIT_TYPE_USER) {
-            $templatePath = $this->getParameter('eccube_theme_user_data_dir');
-            $file = $templatePath.'/'.$Page->getFileName().'.twig';
-            $fs = new Filesystem();
-            if ($fs->exists($file)) {
-                $fs->remove($file);
-            }
-            $this->entityManager->remove($Page);
-            $this->entityManager->flush();
+            $this->pageContentService->remove($Page);
 
             $event = new EventArgs(
                 [

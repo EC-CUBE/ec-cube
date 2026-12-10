@@ -1,11 +1,11 @@
 ---
 name: eccube-entity
-description: EC-CUBE 4.4 の Doctrine エンティティを実装・改修するときの規約。「エンティティを作って」「テーブルを追加して」「Entityにフィールドを足して」「リレーションを定義して」「マスタを追加して」などと言われたとき、または src/Eccube/Entity・app/Customize/Entity 配下を作成・編集するときに使用する。
+description: EC-CUBE 4.4 の Doctrine エンティティを実装・改修するときの規約。「エンティティを作って」「テーブルを追加して」「Entityにフィールドを足して」「リレーションを定義して」「マスタを追加して」などと言われたとき、またはエンティティを作成・編集するとき（コア・app/Customize・プラグインのいずれでも）に使用する。
 ---
 
 # Entity 規約（EC-CUBE 4.4）
 
-**対象**: `src/Eccube/Entity/**/*.php`, `app/Customize/Entity/**/*.php`
+**対象**: `src/Eccube/Entity/**/*.php`, `app/Customize/Entity/**/*.php`, `app/Plugin/*/Entity/**/*.php`
 **前提**: Doctrine ORM 3.x / PHP 8.2+（マッピングは **PHP8 属性**）
 
 ## 基本ルール
@@ -17,10 +17,12 @@ description: EC-CUBE 4.4 の Doctrine エンティティを実装・改修する
 - プロパティ・getter / setter に型宣言を付ける。setter は `$this` を返す（fluent）。
   nullable は DB カラムの nullable と一致させる。
 
-## プロキシ拡張に対応するクラスラッパ
+## エンティティの骨格
 
-コアのエンティティは、プラグイン/カスタマイズによる trait 追加（プロキシ生成）に対応するため
-`if (!class_exists(X::class)) { ... }` で囲う。
+**`if (!class_exists(X::class)) { ... }` のクラスラッパは書かない。** プラグイン/カスタマイズによる
+trait 追加は、プロキシ生成（`app/proxy/entity` / `bin/console eccube:generate:proxies`）が担う。
+ラッパはその前段で使われていた名残で、`src/Eccube/Entity` からも `app/Customize/Entity` からも
+撤去済み（現在 0 件）。`EntityProxyService` はプロキシ生成時にこのブロックを除去する側に回っている。
 
 ```php
 namespace Eccube\Entity;
@@ -29,35 +31,33 @@ use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 use Eccube\Repository\ExampleRepository;
 
-if (!class_exists(Example::class)) {
-    #[ORM\Table(name: 'dtb_example')]
-    #[ORM\Index(columns: ['create_date'], name: 'dtb_example_create_date_idx')]
-    #[ORM\HasLifecycleCallbacks]
-    #[ORM\Entity(repositoryClass: ExampleRepository::class)]
-    class Example extends AbstractEntity
+#[ORM\Table(name: 'dtb_example')]
+#[ORM\Index(columns: ['create_date'], name: 'dtb_example_create_date_idx')]
+#[ORM\HasLifecycleCallbacks]
+#[ORM\Entity(repositoryClass: ExampleRepository::class)]
+class Example extends AbstractEntity
+{
+    #[ORM\Id]
+    #[ORM\Column(type: Types::INTEGER, options: ['unsigned' => true])]
+    #[ORM\GeneratedValue(strategy: 'IDENTITY')]
+    private ?int $id = null;
+
+    #[ORM\Column(length: 255, nullable: true)]
+    private ?string $name = null;
+
+    // getId() の戻り値が ?int（nullable）なのは、IDENTITY 採番のため
+    // 永続化（flush）されるまで ID が未採番（null）だから。意図的な nullable で、
+    // 「まだ DB に保存されていない新規エンティティ」を表現できる。
+    public function getId(): ?int
     {
-        #[ORM\Id]
-        #[ORM\Column(type: Types::INTEGER, options: ['unsigned' => true])]
-        #[ORM\GeneratedValue(strategy: 'IDENTITY')]
-        private ?int $id = null;
+        return $this->id;
+    }
 
-        #[ORM\Column(length: 255, nullable: true)]
-        private ?string $name = null;
+    public function setName(?string $name): self
+    {
+        $this->name = $name;
 
-        // getId() の戻り値が ?int（nullable）なのは、IDENTITY 採番のため
-        // 永続化（flush）されるまで ID が未採番（null）だから。意図的な nullable で、
-        // 「まだ DB に保存されていない新規エンティティ」を表現できる。
-        public function getId(): ?int
-        {
-            return $this->id;
-        }
-
-        public function setName(?string $name): self
-        {
-            $this->name = $name;
-
-            return $this;
-        }
+        return $this;
     }
 }
 ```
@@ -79,7 +79,8 @@ if (!class_exists(Example::class)) {
   - 副作用を持たず、外部（Repository・EntityManager・他サービス）に依存しない純粋な計算/判定はエンティティの責務。
   - **金額プロパティ（`Types::DECIMAL`）は Doctrine ORM 3.x で `?string`**（getter は `string` 戻り、setter も `string` 引数）。
     `Order` の `total` / `subtotal` / `payment_total` 等（`src/Eccube/Entity/Order.php`）が実例。
-    計算は **float で四則演算せず `bcmath`**（`bcadd` / `bcmul` / `bccomp` 等、スケール 2）で行う。
+    計算は **float で四則演算せず `bcmath`**（`bcadd` / `bcmul` / `bccomp` 等）で行う。
+    スケールは対象カラムの scale に合わせる（コアは価格・合計が `scale: 2`、数量・ポイント・税額が `scale: 0`）。
     実例: `OrderItem::getTotalPrice()` = `bcmul($this->getPriceIncTax(), $this->getQuantity(), 2)`（`src/Eccube/Entity/OrderItem.php`）。
 - **外に出す（副作用・横断・採番を伴う「処理」）**: 永続化や複数エンティティ・外部リソースを巻き込む処理。
   - **在庫引当・注文番号の採番・ポイント付与・値引き適用などの受注処理は PurchaseFlow（Skill `eccube-service` 参照）パイプラインへ**。
@@ -100,12 +101,5 @@ if (!class_exists(Example::class)) {
 
 ## よくある間違い
 
-- ❌ XML / アノテーションでマッピング → ✅ PHP8 属性
-- ❌ カラムを足したので ALTER マイグレーションを書く → ✅ 属性を足すだけ（`schema:update` が反映）。マイグレーションは INSERT・型変更等に限る
-- ❌ 在庫引当・採番・ポイント付与などの受注処理をエンティティに書く → ✅ PurchaseFlow / Service へ。エンティティは自身の状態から導く計算/判定まで
-- ❌ `class_exists` ラッパなしでコアエンティティを定義 → ✅ プロキシ拡張に対応するラッパで囲う
-- ❌ プロパティ/戻り値の型宣言省略 → ✅ 型を付け、PHPStan level 6 を通す
-- ❌ 金額 getter（`Order::getTotal()`・`OrderItem::getTotalPrice()` 等）の戻り値を int/float 扱い → ✅ DECIMAL は `?string`（getter は `string`）。型宣言・代入もこれに合わせる
-- ❌ 金額を float で四則演算（丸め誤差）→ ✅ `bcmath`（`bcadd` / `bcmul` / `bccomp`、スケール 2）で計算する
-- ❌ `create_date` / `update_date` を自前の `#[ORM\PrePersist]`（＋`#[ORM\HasLifecycleCallbacks]`）でセット → ✅ コアの `SaveEventSubscriber`（グローバル Doctrine prePersist/preUpdate）が `method_exists` で `setCreateDate`/`setUpdateDate`/`setCreator` を自動セットする（`src/Eccube/Doctrine/EventSubscriber/SaveEventSubscriber.php`）。setter さえ生やせばよく、自前 PrePersist は二重実装になるので書かない
-- ❌ 他エンティティ（特にコアの `Product`/`Customer` 等、自分で制御できない親）への関連で親削除時の挙動を未決定 → ✅ FK は既定で削除を止める（RESTRICT 相当）。未指定だと**退会・商品削除が FK 違反で失敗**したり孤児化する。`onDelete`（`SET NULL`／`CASCADE`）を指定するか、Service・プラグイン disable 等で後始末する（コアは `onDelete` を限定使用し[95 JoinColumn 中 2 件]、多くは Service 側で関連を整理している）
+このレイヤの「よくある間違い」は [`eccube-pre-impl`](../eccube-pre-impl/SKILL.md) の「Entity」節に集約している。
+全レイヤの注意を 1 か所で読めるようにするため、ここには重複して置かない。

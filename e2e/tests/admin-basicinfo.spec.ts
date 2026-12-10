@@ -185,6 +185,34 @@ test.describe('Admin Basic Info (EA07)', () => {
     await expect(page.locator(paymentSelector(1))).toContainText('郵便振替');
   });
 
+  test('basicinfo_支払方法ドラッグ&ドロップ入れ替え - EA0704-UC02-T02', async ({ page }) => {
+    await page.goto(`/${adminRoute}/setting/shop/payment`);
+    await page.waitForLoadState('load');
+    await expect(page.locator('.c-pageTitle')).toContainText('支払方法一覧');
+
+    const items = page.locator('.c-contentsArea__primaryCol .list-group-flush li.sortable-item');
+    const ids = async () => items.evaluateAll(els => els.map(el => (el as HTMLElement).dataset.id));
+    const before = await ids();
+    expect(before.length).toBeGreaterThanOrEqual(2);
+
+    // Helper: SortableJS の onUpdate (AJAX で sort_no を保存) の完了を待つ.
+    // 保存中は .modal-backdrop が出るので, 消えるまで待ってから再読込する.
+    async function dragAndWait(from: number, to: number) {
+      await items.nth(from).dragTo(items.nth(to));
+      await page.waitForFunction(() => !document.querySelector('.modal-backdrop'), {}, { timeout: 10_000 });
+      await page.goto(`/${adminRoute}/setting/shop/payment`);
+      await page.waitForLoadState('load');
+    }
+
+    // 1 件目を 2 件目の位置へドラッグすると順序が入れ替わり, 再読込後も保持される
+    await dragAndWait(0, 1);
+    expect(await ids()).toEqual([before[1], before[0], ...before.slice(2)]);
+
+    // 元に戻す
+    await dragAndWait(1, 0);
+    expect(await ids()).toEqual(before);
+  });
+
   test('basicinfo_delivery_crud - EA0707-UC01/UC02/EA0706-UC03', async ({ page }) => {
     const deliveryName = 'test_delivery_' + Date.now();
     const deliveryNameEdited = deliveryName + '_edited';
@@ -256,6 +284,93 @@ test.describe('Admin Basic Info (EA07)', () => {
     await page.waitForLoadState('load');
     const afterDeleteCount = await page.locator('.c-contentsArea__primaryCol li.sortable-item').count();
     expect(afterDeleteCount).toBe(beforeCount);
+  });
+
+  test('basicinfo_配送方法 お届け時間の並び替えと表示順 - EA0707-UC03-T01', async ({ page }) => {
+    const deliveryName = 'test_delivery_time_' + Date.now();
+    const rows = page.locator('#delivery-time-group .sortable-item');
+    const labels = async () => rows.locator('.display-label').allTextContents();
+    const sortNos = async () => (await rows.locator('.sort-no').evaluateAll(
+      (els) => els.map((el) => (el as HTMLInputElement).value),
+    ));
+
+    const moveUp = async (index: number) => {
+      await page.evaluate(() => document.querySelectorAll('.tooltip').forEach((el) => el.remove()));
+      await rows.nth(index).locator('a.action-up').click();
+    };
+
+    try {
+      // --- 配送方法を新規登録し、お届け時間を 2 件追加する ---
+      await page.goto(`/${adminRoute}/setting/shop/delivery/new`);
+      await page.waitForLoadState('load');
+      await page.locator('#delivery_name').fill(deliveryName);
+      await page.locator('#delivery_service_name').fill('名称');
+      await page.locator('#delivery_payments_1').check();
+      await page.locator('#delivery_free_all').fill('100');
+      await page.locator('#set_fee_all').click();
+
+      await page.locator('#add-delivery-time-value').fill('午前');
+      await page.locator('#add-delivery-time-button').click();
+      await page.locator('#add-delivery-time-value').fill('午後');
+      await page.locator('#add-delivery-time-button').click();
+      await expect(rows).toHaveCount(2);
+      expect(await labels()).toEqual(['午前', '午後']);
+      expect(await sortNos()).toEqual(['1', '2']);
+
+      // 2 件目を ↑ で上げると表示順が振り直される
+      await moveUp(1);
+      expect(await labels()).toEqual(['午後', '午前']);
+      expect(await sortNos()).toEqual(['1', '2']);
+
+      await page.getByRole('button', { name: '登録' }).click();
+      await page.waitForLoadState('load');
+      await expect(page.locator('.c-container div.c-contentsArea > div.alert-success')).toContainText('保存しました');
+
+      // --- 保存した表示順で再表示される (サーバが表示順の昇順で返す) ---
+      await expect(page).toHaveURL(/delivery\/\d+\/edit/);
+      await page.reload();
+      await page.waitForLoadState('load');
+      await expect(rows).toHaveCount(2);
+      expect(await labels()).toEqual(['午後', '午前']);
+      expect(await sortNos()).toEqual(['1', '2']);
+
+      // --- 入力エラーで再描画されると、JS が表示順の昇順に並べ直す ---
+      // 保存済みの行は入力エラー時にフォームの添字順 (保存時の順) のまま描画され、
+      // hidden の表示順だけが送信値になる。並べ直しは画面側の初期ソートだけが担う。
+      await moveUp(1);
+      expect(await labels()).toEqual(['午前', '午後']);
+      await page.locator('#delivery_name').fill('');
+      // required 属性のブラウザ側検証を外し、サーバ側の検証エラーで再描画させる
+      await page.locator('#delivery_name').evaluate((el) => { (el as HTMLInputElement).form!.noValidate = true; });
+      const [response] = await Promise.all([
+        page.waitForResponse((r) => r.request().method() === 'POST' && /delivery\/\d+\/edit/.test(r.url())),
+        page.getByRole('button', { name: '登録' }).click(),
+      ]);
+      await page.waitForLoadState('load');
+      await expect(page.locator('#delivery_name')).toHaveClass(/is-invalid/);
+      // サーバの描画は保存時の順 (午後, 午前) のまま
+      const html = await response.text();
+      const position = (label: string) => html.indexOf(`<a class="display-label">${label}</a>`);
+      expect(position('午後')).toBeGreaterThan(-1);
+      expect(position('午後')).toBeLessThan(position('午前'));
+      // 画面では JS が表示順の昇順 (午前, 午後) に並べ直している
+      await expect(rows).toHaveCount(2);
+      expect(await labels()).toEqual(['午前', '午後']);
+      expect(await sortNos()).toEqual(['1', '2']);
+    } finally {
+      // --- 後片付け (途中で失敗しても一覧先頭に残さない。後続テストは一覧の先頭行を固定で見る) ---
+      await page.goto(`/${adminRoute}/setting/shop/delivery`);
+      await page.waitForLoadState('load');
+      const row = page.locator(`div.c-primaryCol ul li:has-text("${deliveryName}")`);
+      if (await row.count() > 0) {
+        await row.locator('a[data-bs-target="#DeleteModal"]').click();
+        await page.locator('#DeleteModal').waitFor({ state: 'visible' });
+        await page.waitForTimeout(500);
+        await page.locator('#DeleteModal > div > div > div.modal-footer > a').click();
+        await page.waitForLoadState('load');
+        await expect(page.locator('.c-container div.c-contentsArea > div.alert-success')).toContainText('削除しました');
+      }
+    }
   });
 
   test('basicinfo_配送方法一覧順序変更 - EA0706-UC02-T01', async ({ page }) => {
@@ -1324,5 +1439,66 @@ test.describe('Admin Basic Info (EA07)', () => {
     await page.locator('#calendar_item_new button').click();
     await page.waitForLoadState('load');
     await expect(page.locator('#page_admin_setting_shop_calendar .alert-success')).toContainText('保存しました');
+  });
+
+  test('basicinfo_納品書PDFの出力項目トグル - EA0701-UC01-T18', async ({ page }) => {
+    // dev 環境の Symfony デバッグツールバーが送信ボタンを覆うことがあるため非表示にする
+    // (CI の test 環境ではツールバー自体が存在しないため no-op)。
+    const hideDebugToolbar = () => page.addStyleTag({
+      content: '.sf-toolbar, .sf-minitoolbar { display: none !important; }',
+    }).catch(() => { /* ツールバーが無い環境では無視 */ });
+
+    await page.goto(`/${adminRoute}/setting/shop`);
+    await page.waitForLoadState('load');
+    await ensureAdminLoggedIn(page);
+    if (!page.url().includes('/setting/shop')) {
+      await page.goto(`/${adminRoute}/setting/shop`);
+      await page.waitForLoadState('load');
+    }
+    await hideDebugToolbar();
+
+    // 納品書PDFの出力トグルが各入力欄の横（店舗情報／税設定カード）に表示されていること
+    const hourCheckbox = page.locator('#shop_master_order_pdf_visible_business_hour');
+    const invoiceCheckbox = page.locator('#shop_master_order_pdf_visible_invoice_number');
+    await expect(hourCheckbox).toBeAttached();
+    await expect(invoiceCheckbox).toBeAttached();
+
+    // 初期状態を退避（アサーション失敗時も finally で必ず復元する）
+    const hourInitial = await hourCheckbox.isChecked();
+    const invoiceInitial = await invoiceCheckbox.isChecked();
+
+    try {
+      // 既定 OFF の「店舗営業時間」と既定 ON の「インボイス登録番号」を反転して保存
+      await page.locator('label[for="shop_master_order_pdf_visible_business_hour"]').click();
+      await page.locator('label[for="shop_master_order_pdf_visible_invoice_number"]').click();
+      await page.waitForTimeout(500);
+      await page.locator('button.ladda-button[type="submit"]').click();
+      await page.waitForLoadState('load');
+      await expect(page.locator('.alert-success')).toContainText('保存しました', { timeout: 30_000 });
+
+      // 再表示して反転後の状態が保持されていること
+      await page.goto(`/${adminRoute}/setting/shop`);
+      await page.waitForLoadState('load');
+      await hideDebugToolbar();
+      await expect(page.locator('#shop_master_order_pdf_visible_business_hour')).toBeChecked({ checked: !hourInitial });
+      await expect(page.locator('#shop_master_order_pdf_visible_invoice_number')).toBeChecked({ checked: !invoiceInitial });
+    } finally {
+      // 初期状態へ復元して保存（アサーションが失敗しても設定を元に戻す）
+      await page.goto(`/${adminRoute}/setting/shop`);
+      await page.waitForLoadState('load');
+      await hideDebugToolbar();
+      const hourNow = await page.locator('#shop_master_order_pdf_visible_business_hour').isChecked();
+      if (hourNow !== hourInitial) {
+        await page.locator('label[for="shop_master_order_pdf_visible_business_hour"]').click();
+      }
+      const invoiceNow = await page.locator('#shop_master_order_pdf_visible_invoice_number').isChecked();
+      if (invoiceNow !== invoiceInitial) {
+        await page.locator('label[for="shop_master_order_pdf_visible_invoice_number"]').click();
+      }
+      await page.waitForTimeout(500);
+      await page.locator('button.ladda-button[type="submit"]').click();
+      await page.waitForLoadState('load');
+      await expect(page.locator('.alert-success')).toContainText('保存しました', { timeout: 30_000 });
+    }
   });
 });

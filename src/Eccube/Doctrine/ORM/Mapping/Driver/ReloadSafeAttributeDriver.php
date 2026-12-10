@@ -14,6 +14,7 @@
 namespace Eccube\Doctrine\ORM\Mapping\Driver;
 
 use Doctrine\Persistence\Mapping\MappingException;
+use Eccube\Util\FilesystemUtil;
 use Eccube\Util\StringUtil;
 use PhpCsFixer\Tokenizer\Token;
 use PhpCsFixer\Tokenizer\Tokens;
@@ -51,7 +52,7 @@ class ReloadSafeAttributeDriver extends TraitProxyAttributeDriver
      * @throws MappingException
      */
     #[\Override]
-    public function getAllClassNames(): ?array
+    public function getAllClassNames(): array
     {
         if ($this->classNames !== null) {
             return $this->classNames;
@@ -102,7 +103,7 @@ class ReloadSafeAttributeDriver extends TraitProxyAttributeDriver
                 // Replace /path/to/ec-cube to proxies path.
                 // Entity/Master 等のサブディレクトリ配下のクラスでもProxyパスが正しく解決されるよう、
                 // basename()でファイル名だけに丸めず$sourceFileのパス構造ごと変換する（Issue #5400 / #6273）.
-                $proxyFile = str_replace($projectDir, $this->trait_proxies_directory, (string) $sourceFile);
+                $proxyFile = FilesystemUtil::replacePathPrefix((string) $sourceFile, $projectDir, $this->trait_proxies_directory);
                 if ($proxyFile !== $sourceFile && file_exists($proxyFile)) {
                     $sourceFile = $proxyFile;
                 }

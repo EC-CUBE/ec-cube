@@ -72,6 +72,9 @@ class InstallController extends AbstractController
         'zlib',
         'ctype',
         'session',
+        // filter / tokenizer は composer.json の require で宣言済み。インストーラの検査も揃える
+        'filter',
+        'tokenizer',
         'JSON',
         'xml',
         'libxml',
@@ -80,13 +83,23 @@ class InstallController extends AbstractController
         'cURL',
         'fileinfo',
         'intl',
-        'sodium',
+        'gd',
     ];
     /**
      * @var string[]
      */
     protected array $recommendedModules = [
         'hash',
+        // コアは sodium を一切使わない。 一部プラグイン (Web API 等) が要求するため推奨に留める。
+        // composer.json の config.platform で ext-sodium を宣言済みで、 sodium 非搭載環境でも
+        // それらのプラグインを導入できるようにしてあるため、 必須として danger を出すのは矛盾する。
+        'sodium',
+        // bcmath は sodium とは逆に, コアが 127 箇所 / 29 ファイルで使う (Order / PurchaseFlow /
+        // TaxRuleService 等の金額計算)。 ただし nanasess/bcmath-polyfill が同名関数を提供するため
+        // 拡張が無くても動作する。 拡張があれば純 PHP 実装より速いので推奨に置く。
+        // なお polyfill は関数を定義するだけで拡張は登録しないため, extension_loaded('bcmath') は
+        // 動作する環境でも false になる。 必須にすると正常な環境で danger が出る。
+        'bcmath',
     ];
     /**
      * @var string[]
@@ -285,10 +298,7 @@ class InstallController extends AbstractController
             $mailerUrl = $this->getParameter('eccube_mailer_dsn');
             $sessionData = array_merge($sessionData, $this->extractMailerUrl($mailerUrl));
         } else {
-            // 初期値設定
-            if (!isset($sessionData['admin_allow_hosts'])) {
-                $sessionData['admin_allow_hosts'] = '';
-            }
+            $sessionData['admin_allow_hosts'] ??= '';
             if (!isset($sessionData['smtp_host'])) {
                 $sessionData = array_merge($sessionData, $this->extractMailerUrl('smtp://localhost:25'));
             }
@@ -463,7 +473,7 @@ class InstallController extends AbstractController
         $forceSSL = isset($sessionData['admin_force_ssl']) && (bool) $sessionData['admin_force_ssl'];
         if ($forceSSL === false) {
             $forceSSL = '0';
-        } elseif ($forceSSL === true) {
+        } elseif ($forceSSL) {
             $forceSSL = '1';
         }
         $env = file_get_contents(__DIR__.'/../../../../.env.dist');
@@ -788,9 +798,7 @@ class InstallController extends AbstractController
             $options['smtp_host'] = 'smtp.gmail.com';
             $options['transport'] = 'smtp';
         }
-        if (!isset($options['smtp_port'])) {
-            $options['smtp_port'] = 'ssl' === $options['encryption'] ? 465 : 25;
-        }
+        $options['smtp_port'] ??= 'ssl' === $options['encryption'] ? 465 : 25;
         if (isset($options['smtp_username']) && !isset($options['auth_mode'])) {
             $options['auth_mode'] = 'plain';
         }
@@ -968,8 +976,6 @@ class InstallController extends AbstractController
 
     /**
      * @param array<string, mixed> $params
-     *
-     * @return $this
      */
     protected function sendAppData(array $params, EntityManager $em): static
     {

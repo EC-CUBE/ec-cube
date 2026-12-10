@@ -17,6 +17,7 @@ namespace Eccube\Tests\Web\Admin\Product;
 
 use Eccube\Common\Constant;
 use Eccube\Entity\BaseInfo;
+use Eccube\Entity\Faq;
 use Eccube\Entity\Master\ProductStatus;
 use Eccube\Entity\Master\RoundingType;
 use Eccube\Entity\Product;
@@ -26,6 +27,8 @@ use Eccube\Entity\ProductStock;
 use Eccube\Entity\ProductTag;
 use Eccube\Entity\Tag;
 use Eccube\Entity\TaxRule;
+use Eccube\Event\EccubeEvents;
+use Eccube\Event\EventArgs;
 use Eccube\Repository\Master\ProductStatusRepository;
 use Eccube\Repository\ProductRepository;
 use Eccube\Repository\ProductTagRepository;
@@ -39,6 +42,8 @@ use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpKernel\Event\RequestEvent;
+use Symfony\Component\HttpKernel\KernelEvents;
 
 final class ProductControllerTest extends AbstractAdminWebTestCase
 {
@@ -123,6 +128,9 @@ final class ProductControllerTest extends AbstractAdminWebTestCase
             'images' => [],
             'add_images' => [],
             'delete_images' => [],
+            // FAQ 欄を描画したテンプレートからの送信であることを示すセンチネル.
+            // 実際のフォームでは @admin/Content/faq_collection.twig が常に出力する.
+            'faqs_rendered' => '1',
             Constant::TOKEN_NAME => 'dummy',
         ];
     }
@@ -395,6 +403,172 @@ final class ProductControllerTest extends AbstractAdminWebTestCase
         $this->assertNotSame($preTimestamp, $editedTimestamp);
     }
 
+    /**
+     * 商品編集経由で商品ごとFAQを追加・更新・削除する保存経路を検証する.
+     *
+     * CollectionType + allow_delete + Product::$Faqs の orphanRemoval を通るため、
+     * 送信内容から漏れた FAQ が削除される（＝全削除事故が起き得る）最も危険な経路。
+     */
+    public function testEditWithProductFaq()
+    {
+        $Product = $this->createProduct(null, 0);
+        $productId = $Product->getId();
+        $faqRepository = $this->entityManager->getRepository(Faq::class);
+
+        // FAQ を2件付与して保存
+        $formData = $this->createFormData();
+        $formData['faqs'] = [
+            [
+                'question' => '発送はいつですか',
+                'answer' => 'ご注文から3営業日以内に発送します',
+                'sort_no' => '1',
+                'visible' => '1',
+            ],
+            [
+                'question' => '返品できますか',
+                'answer' => '到着後8日以内なら可能です',
+                'sort_no' => '2',
+                'visible' => '0',
+            ],
+        ];
+        $this->client->request(
+            Request::METHOD_POST,
+            $this->generateUrl('admin_product_product_edit', ['id' => $productId]),
+            ['admin_product' => $formData]
+        );
+        $this->assertTrue($this->client->getResponse()->isRedirect(
+            $this->generateUrl('admin_product_product_edit', ['id' => $productId])
+        ));
+
+        $this->entityManager->clear();
+        /** @var Faq[] $Faqs */
+        $Faqs = $faqRepository->findBy(['Product' => $productId], ['sort_no' => 'ASC']);
+        $this->assertCount(2, $Faqs);
+        $this->assertSame('発送はいつですか', $Faqs[0]->getQuestion());
+        $this->assertSame(Faq::FAQ_TYPE_PRODUCT, $Faqs[0]->getFaqType());
+        $this->assertTrue($Faqs[0]->isVisible());
+        $this->assertFalse($Faqs[1]->isVisible());
+        $deletedId = $Faqs[1]->getId();
+
+        // 2件目を除外し1件目を更新して再送信 → orphanRemoval で2件目が削除される
+        $formData['faqs'] = [
+            [
+                'question' => '発送はいつですか（更新）',
+                'answer' => '当日出荷に変更しました',
+                'sort_no' => '1',
+                'visible' => '1',
+            ],
+        ];
+        $this->client->request(
+            Request::METHOD_POST,
+            $this->generateUrl('admin_product_product_edit', ['id' => $productId]),
+            ['admin_product' => $formData]
+        );
+        $this->assertTrue($this->client->getResponse()->isRedirect(
+            $this->generateUrl('admin_product_product_edit', ['id' => $productId])
+        ));
+
+        $this->entityManager->clear();
+        $Remaining = $faqRepository->findBy(['Product' => $productId]);
+        $this->assertCount(1, $Remaining);
+        $this->assertSame('発送はいつですか（更新）', $Remaining[0]->getQuestion());
+        $this->assertNotInstanceOf(Faq::class, $faqRepository->find($deletedId));
+    }
+
+    /**
+     * FAQ欄を描画していないテンプレートからの保存では、既存の商品ごとFAQが維持されることを検証する.
+     *
+     * app/template/admin/Product/product.twig を上書きして FAQ 欄を落としている店舗を想定。
+     * faqs キーも faqs_rendered も送信されないため、ProductType の PRE_SUBMIT が faqs を
+     * フォームから取り除き、orphanRemoval による全削除を発生させない。
+     */
+    public function testEditKeepsProductFaqWhenCollectionIsNotRendered()
+    {
+        $Product = $this->createProduct(null, 0);
+        $productId = $Product->getId();
+        $faqRepository = $this->entityManager->getRepository(Faq::class);
+
+        $formData = $this->createFormData();
+        $formData['faqs'] = [
+            [
+                'question' => '上書きテンプレートでも残るか',
+                'answer' => '残る',
+                'sort_no' => '1',
+                'visible' => '1',
+            ],
+        ];
+        $this->client->request(
+            Request::METHOD_POST,
+            $this->generateUrl('admin_product_product_edit', ['id' => $productId]),
+            ['admin_product' => $formData]
+        );
+        $this->entityManager->clear();
+        $this->assertCount(1, $faqRepository->findBy(['Product' => $productId]));
+
+        // FAQ欄が描画されていない画面からの保存（faqs / faqs_rendered ともに送信されない）
+        $formData = $this->createFormData();
+        unset($formData['faqs_rendered']);
+        $this->client->request(
+            Request::METHOD_POST,
+            $this->generateUrl('admin_product_product_edit', ['id' => $productId]),
+            ['admin_product' => $formData]
+        );
+        $this->assertTrue($this->client->getResponse()->isRedirect(
+            $this->generateUrl('admin_product_product_edit', ['id' => $productId])
+        ));
+
+        $this->entityManager->clear();
+        /** @var Faq[] $Faqs */
+        $Faqs = $faqRepository->findBy(['Product' => $productId]);
+        $this->assertCount(1, $Faqs);
+        $this->assertSame('上書きテンプレートでも残るか', $Faqs[0]->getQuestion());
+    }
+
+    /**
+     * FAQ欄を描画した画面で全行を削除した保存では、商品ごとFAQが全削除されることを検証する.
+     *
+     * JS が行を DOM ごと除去するため、全行削除時も faqs キーは送信されない。
+     * faqs_rendered の有無だけが「未描画」との違いになる。
+     */
+    public function testEditRemovesAllProductFaqWhenAllRowsDeleted()
+    {
+        $Product = $this->createProduct(null, 0);
+        $productId = $Product->getId();
+        $faqRepository = $this->entityManager->getRepository(Faq::class);
+
+        $formData = $this->createFormData();
+        $formData['faqs'] = [
+            [
+                'question' => 'UIで全行削除されるか',
+                'answer' => 'される',
+                'sort_no' => '1',
+                'visible' => '1',
+            ],
+        ];
+        $this->client->request(
+            Request::METHOD_POST,
+            $this->generateUrl('admin_product_product_edit', ['id' => $productId]),
+            ['admin_product' => $formData]
+        );
+        $this->entityManager->clear();
+        $this->assertCount(1, $faqRepository->findBy(['Product' => $productId]));
+
+        // 全行を削除した状態での保存（faqs キーは無いが faqs_rendered は送信される）
+        $formData = $this->createFormData();
+        $this->assertSame('1', $formData['faqs_rendered']);
+        $this->client->request(
+            Request::METHOD_POST,
+            $this->generateUrl('admin_product_product_edit', ['id' => $productId]),
+            ['admin_product' => $formData]
+        );
+        $this->assertTrue($this->client->getResponse()->isRedirect(
+            $this->generateUrl('admin_product_product_edit', ['id' => $productId])
+        ));
+
+        $this->entityManager->clear();
+        $this->assertCount(0, $faqRepository->findBy(['Product' => $productId]));
+    }
+
     public function testDisplayProduct()
     {
         $productClassNum = 0;
@@ -483,6 +657,108 @@ final class ProductControllerTest extends AbstractAdminWebTestCase
     }
 
     /**
+     * 商品コピーで複製した規格が, 複製元ではなく複製した在庫 (ProductStock) を参照することを検証する.
+     *
+     * 在庫数は ProductStock に委譲されるため, 複製元の ProductStock を参照したままだと,
+     * 複製完了イベント以降に複製した規格の在庫を変更すると複製元の在庫が書き換わる.
+     */
+    public function testCopyReplacesProductStockOfCopiedClasses(): void
+    {
+        $Product = $this->createProduct();
+        $sourceStocks = [];
+        foreach ($Product->getProductClasses() as $ProductClass) {
+            $sourceStocks[$ProductClass->getProductStock()->getId()] = $ProductClass->getStock();
+        }
+
+        $copiedClasses = [];
+        static::getContainer()->get('event_dispatcher')->addListener(
+            EccubeEvents::ADMIN_PRODUCT_COPY_COMPLETE,
+            function (EventArgs $event) use (&$copiedClasses) {
+                foreach ($event->getArgument('CopyProductClasses') as $ProductClass) {
+                    $copiedClasses[] = $ProductClass;
+                    // 複製した規格の在庫を変更する
+                    $ProductClass->setStock('12345');
+                }
+                $this->entityManager->flush();
+            }
+        );
+
+        $this->client->request(Request::METHOD_POST, $this->generateUrl('admin_product_product_copy', [
+            'id' => $Product->getId(),
+            Constant::TOKEN_NAME => 'dummy',
+        ]));
+        $this->assertTrue($this->client->getResponse()->isRedirect());
+
+        $this->assertNotEmpty($copiedClasses);
+        foreach ($copiedClasses as $ProductClass) {
+            $ProductStock = $ProductClass->getProductStock();
+            $this->assertSame($ProductClass, $ProductStock->getProductClass());
+            $this->assertArrayNotHasKey((int) $ProductStock->getId(), $sourceStocks);
+        }
+
+        // 複製元の在庫は変わらない
+        $conn = $this->entityManager->getConnection();
+        foreach ($sourceStocks as $productStockId => $stock) {
+            $this->assertEquals($stock, $conn->fetchOne('SELECT stock FROM dtb_product_stock WHERE id = ?', [$productStockId]));
+        }
+
+        // 複製した規格の在庫の行は 1 行ずつ (ProductClass::__clone() で複製した ProductStock が重複して保存されない)
+        foreach ($copiedClasses as $ProductClass) {
+            $this->assertSame(1, (int) $conn->fetchOne('SELECT COUNT(*) FROM dtb_product_stock WHERE product_class_id = ?', [$ProductClass->getId()]));
+        }
+    }
+
+    /**
+     * 商品コピーで商品ごとFAQが複製され、コピー元のFAQが残ることを検証する.
+     *
+     * copyProperties() が $Faqs の PersistentCollection をコピー元と共有した状態で
+     * persist()＋flush() される経路を通るため、orphanRemoval: true との組み合わせで
+     * コピー元が消えないことを固定する（安全性が ORM の実行順に依存している）。
+     */
+    public function testCopyWithProductFaq()
+    {
+        $Product = $this->createProduct();
+        $faqRepository = $this->entityManager->getRepository(Faq::class);
+
+        $Faq = new Faq();
+        $Faq->setQuestion('コピー元FAQ')
+            ->setAnswer('コピー元の回答')
+            ->setSortNo(1)
+            ->setVisible(true)
+            ->setProduct($Product);
+        $Product->addFaq($Faq);
+        $this->entityManager->persist($Faq);
+        $this->entityManager->flush();
+
+        $sourceId = $Product->getId();
+        $sourceFaqId = $Faq->getId();
+
+        $this->client->request(Request::METHOD_POST, $this->generateUrl('admin_product_product_copy', [
+            'id' => $sourceId,
+            Constant::TOKEN_NAME => 'dummy',
+        ]));
+        $this->assertTrue($this->client->getResponse()->isRedirect());
+
+        $this->entityManager->clear();
+
+        // コピー元のFAQが残っている（orphanRemoval で消えない）。
+        $SourceFaq = $faqRepository->find($sourceFaqId);
+        $this->assertInstanceOf(Faq::class, $SourceFaq);
+        $this->assertSame('コピー元FAQ', $SourceFaq->getQuestion());
+
+        // コピー先にFAQが複製されている。
+        $CopiedFaqs = $faqRepository->createQueryBuilder('f')
+            ->where('f.Product != :Product')
+            ->andWhere('f.question = :question')
+            ->setParameter('Product', $sourceId)
+            ->setParameter('question', 'コピー元FAQ')
+            ->getQuery()
+            ->getResult();
+        $this->assertCount(1, $CopiedFaqs);
+        $this->assertSame(Faq::FAQ_TYPE_PRODUCT, $CopiedFaqs[0]->getFaqType());
+    }
+
+    /**
      * @param $taxRate
      * @param $expected
      */
@@ -513,6 +789,69 @@ final class ProductControllerTest extends AbstractAdminWebTestCase
         $taxRate = is_null($taxRate) ? null : $Taxrule?->getTaxRate();
         $this->actual = $taxRate;
         $this->assertSame($this->expected, $this->actual);
+    }
+
+    /**
+     * 商品の新規登録・編集で, 入力した在庫数が ProductStock に保存されることを確認する.
+     */
+    public function testNewAndEditKeepStock(): void
+    {
+        $conn = $this->entityManager->getConnection();
+        $productStocks = fn (int $productClassId) => $conn->fetchFirstColumn(
+            'SELECT stock FROM dtb_product_stock WHERE product_class_id = ?',
+            [$productClassId]
+        );
+
+        // 新規登録
+        $formData = $this->createFormData();
+        $formData['class']['stock'] = 123;
+        // チェックボックスは値を送信すると ON になるため, 在庫数を制限する場合は送信しない
+        unset($formData['class']['stock_unlimited']);
+        $this->client->request(
+            Request::METHOD_POST,
+            $this->generateUrl('admin_product_product_new'),
+            ['admin_product' => $formData]
+        );
+        $this->assertTrue($this->client->getResponse()->isRedirection());
+        $arrTmp = explode('/', (string) $this->client->getResponse()->getTargetUrl());
+        $productId = (int) $arrTmp[count($arrTmp) - 2];
+
+        $this->entityManager->clear();
+        $ProductClass = $this->productRepository->find($productId)->getProductClasses()->first();
+        $this->assertSame('123', $ProductClass->getStock());
+        $this->assertTrue($ProductClass->isInStock());
+        $this->assertEquals([123], $productStocks($ProductClass->getId()));
+
+        // 編集で在庫数を 0 にする
+        $formData['class']['stock'] = 0;
+        $this->client->request(
+            Request::METHOD_POST,
+            $this->generateUrl('admin_product_product_edit', ['id' => $productId]),
+            ['admin_product' => $formData]
+        );
+        $this->assertTrue($this->client->getResponse()->isRedirection());
+
+        $this->entityManager->clear();
+        $ProductClass = $this->productRepository->find($productId)->getProductClasses()->first();
+        $this->assertSame('0', $ProductClass->getStock());
+        $this->assertFalse($ProductClass->isInStock());
+        $this->assertEquals([0], $productStocks($ProductClass->getId()));
+
+        // 編集で在庫無制限にする
+        $formData['class']['stock'] = null;
+        $formData['class']['stock_unlimited'] = 1;
+        $this->client->request(
+            Request::METHOD_POST,
+            $this->generateUrl('admin_product_product_edit', ['id' => $productId]),
+            ['admin_product' => $formData]
+        );
+        $this->assertTrue($this->client->getResponse()->isRedirection());
+
+        $this->entityManager->clear();
+        $ProductClass = $this->productRepository->find($productId)->getProductClasses()->first();
+        $this->assertNull($ProductClass->getStock());
+        $this->assertTrue($ProductClass->isInStock());
+        $this->assertEquals([null], $productStocks($ProductClass->getId()));
     }
 
     /**
@@ -664,7 +1003,6 @@ final class ProductControllerTest extends AbstractAdminWebTestCase
         $searchForm = $this->createSearchForm();
         $searchForm['id'] = 'Product name';
 
-        /** @var Crawler $crawler */
         $crawler = $this->client->request(
             Request::METHOD_POST,
             $this->generateUrl('admin_product'),
@@ -1049,6 +1387,182 @@ final class ProductControllerTest extends AbstractAdminWebTestCase
             ['10', RoundingType::CEIL, RoundingType::CEIL, false],
             ['10', RoundingType::CEIL, RoundingType::CEIL, true],
         ];
+    }
+
+    /**
+     * ソートしてから商品CSVをダウンロードしてもエラーにならないことのテスト.
+     *
+     * 商品検索のクエリは ProductClass を to-many で join しているため, ProductClass 側の列
+     * (pc.code, pc.stock) でソートすると LimitSubqueryWalker が例外を投げ,
+     * CSV が最後まで出力されなかった.
+     *
+     * @see https://github.com/EC-CUBE/ec-cube/issues/6713
+     */
+    #[DataProvider(methodName: 'dataProductSortKeyProvider')]
+    public function testExportProductWithSortKey(string $sortKey): void
+    {
+        $searchForm = $this->createSearchForm();
+        $searchForm['sortkey'] = $sortKey;
+        $searchForm['sorttype'] = 'a';
+        $this->searchProduct($searchForm);
+        $this->assertTrue($this->client->getResponse()->isSuccessful());
+
+        // ヘッダ行だけでなくデータ行が出力されていること.
+        $this->assertGreaterThan(0, $this->countCsvRows($this->exportProductCsv()));
+    }
+
+    /**
+     * セッションの検索条件に stock_status=0 が入っていても, 在庫数でソートした商品CSVを出力できることのテスト.
+     *
+     * stock_status はコアの検索フォームに無く, プラグイン等がセッションへ入れたときだけ
+     * p と pc を select する経路を通る. この経路でも ORDER BY の ps.stock が select 句に無いと
+     * PostgreSQL が DISTINCT との併用を拒否する.
+     *
+     * @see https://github.com/EC-CUBE/ec-cube/issues/6713
+     */
+    public function testExportProductSortedByStockWithStockStatus(): void
+    {
+        $productName = 'Product for csv stock status '.uniqid();
+        $this->createProduct($productName, 2);
+
+        $searchForm = $this->createSearchForm();
+        $searchForm['id'] = $productName;
+        $searchForm['sortkey'] = 'stock';
+        $searchForm['sorttype'] = 'a';
+        $this->searchProduct($searchForm);
+        $this->assertTrue($this->client->getResponse()->isSuccessful());
+
+        // プラグインがセッションへ stock_status を入れた状態を再現する.
+        // リクエストごとにカーネルが再起動するとリスナーが消えるため, 再起動を止める.
+        $this->client->disableReboot();
+        $this->client->getContainer()->get('event_dispatcher')->addListener(
+            KernelEvents::REQUEST,
+            function (RequestEvent $event): void {
+                $request = $event->getRequest();
+                if ($request->attributes->get('_route') !== 'admin_product_export') {
+                    return;
+                }
+                $session = $request->getSession();
+                $session->set('eccube.admin.product.search', ['stock_status' => 0] + $session->get('eccube.admin.product.search', []));
+            }
+        );
+
+        $this->assertGreaterThan(0, $this->countCsvRows($this->exportProductCsv()));
+    }
+
+    /**
+     * ソートの有無で商品CSVの行数が変わらないことのテスト.
+     *
+     * ProductClass を select 句に載せると pc.visible の条件でコレクションが部分初期化され,
+     * ソートしたときだけ非表示の規格の行が落ちることがある. 行数で担保して検知する.
+     *
+     * @see https://github.com/EC-CUBE/ec-cube/issues/6713
+     */
+    public function testExportProductRowCountIsNotAffectedBySort(): void
+    {
+        // 規格を 2 件登録した商品. 規格を登録すると 規格なし既定の ProductClass は非表示になるが,
+        // ソートしない CSV には 3 行とも出力される.
+        $productName = 'Product for csv sort '.uniqid();
+        $Product = $this->createProduct($productName, 2);
+
+        $searchForm = $this->createSearchForm();
+        $searchForm['id'] = $productName;
+
+        $expected = $this->countExportedRows($searchForm, '');
+        $this->assertSame(count($Product->getProductClasses()), $expected);
+
+        foreach (['product_code', 'stock'] as $sortKey) {
+            $this->assertSame($expected, $this->countExportedRows($searchForm, $sortKey), $sortKey);
+        }
+    }
+
+    /**
+     * ソートが商品CSVの並び順に反映されることのテスト.
+     *
+     * ソートを保ったまま LimitSubqueryWalker の例外を解消するのが目的なので,
+     * エラーにならないことだけでなく並び順そのものを担保する.
+     *
+     * @see https://github.com/EC-CUBE/ec-cube/issues/6713
+     */
+    public function testExportProductKeepsSortOrder(): void
+    {
+        // ソート未指定時の既定は p.update_date DESC, p.id DESC なので, 登録順を b, c, a にして
+        // 既定の並び (a, c, b) が昇順 (a, b, c) とも降順 (c, b, a) とも一致しないようにする.
+        // 一致していると, ソートが効かなくてもその向きのアサートが通ってしまう.
+        // 規格を登録すると 規格なし既定の ProductClass は非表示になるが, CSV には出力される.
+        $prefix = 'Product for sort order '.uniqid();
+        foreach (['b', 'c', 'a'] as $code) {
+            $Product = $this->createProduct($prefix.' '.$code, 1);
+            $no = 1;
+            foreach ($Product->getProductClasses() as $ProductClass) {
+                $ProductClass->setCode($code.$no++);
+            }
+        }
+        $this->entityManager->flush();
+
+        $searchForm = $this->createSearchForm();
+        $searchForm['id'] = $prefix;
+        $searchForm['sortkey'] = 'product_code';
+
+        $searchForm['sorttype'] = 'a';
+        $this->searchProduct($searchForm);
+        $this->assertSame(['a', 'a', 'b', 'b', 'c', 'c'], $this->extractSortedProductGroups($this->exportProductCsv()));
+
+        $searchForm['sorttype'] = 'd';
+        $this->searchProduct($searchForm);
+        $this->assertSame(['c', 'c', 'b', 'b', 'a', 'a'], $this->extractSortedProductGroups($this->exportProductCsv()));
+    }
+
+    /**
+     * CSV から商品コードの先頭 1 文字を出力順に取り出す.
+     *
+     * 商品コードは `<商品を表す 1 文字><規格ごとの連番>` で登録する.
+     * 商品内の行順は `Product::$ProductClasses` の取得順（`#[ORM\OrderBy]` が無く DB 依存）
+     * に左右されるため, 商品間の並びだけを見るよう連番を落として比較する.
+     *
+     * @return array<int, string>
+     */
+    private function extractSortedProductGroups(string $csv): array
+    {
+        $records = $this->parseCsv($csv);
+        $header = array_shift($records);
+        $this->assertIsArray($header);
+        $index = array_search('商品コード', $header, true);
+        $this->assertIsInt($index);
+
+        return array_map(fn (array $row): string => substr((string) $row[$index], 0, 1), $records);
+    }
+
+    /**
+     * ソートしてから商品CSVを出力し, ヘッダ行を除いたレコード数を返す.
+     *
+     * @param array<string, mixed> $searchForm
+     */
+    private function countExportedRows(array $searchForm, string $sortKey): int
+    {
+        $searchForm['sortkey'] = $sortKey;
+        $searchForm['sorttype'] = 'a';
+        $this->searchProduct($searchForm);
+        $this->assertTrue($this->client->getResponse()->isSuccessful());
+
+        return $this->countCsvRows($this->exportProductCsv());
+    }
+
+    /**
+     * @return \Iterator<int<0, max>, array{string}>
+     */
+    public static function dataProductSortKeyProvider(): \Iterator
+    {
+        // ProductClass (to-many) の列。修正前はエラーになる2キー。
+        yield ['product_code'];
+        yield ['stock'];
+        // association (p.Status) のため wrap-queries の対象外。従来どおり動くこと。
+        yield ['status'];
+        // Product (to-one) の列。従来どおり動くこと。
+        yield ['product_id'];
+        yield ['name'];
+        // ソート未指定。
+        yield [''];
     }
 
     /**
