@@ -104,7 +104,8 @@ document.addEventListener('DOMContentLoaded', function() {
         el.addEventListener('click', function() {
             var body = this.parentElement && this.parentElement.querySelector('.ec-orderMail__body');
             if (body) {
-                body.style.display = body.style.display === 'none' ? '' : 'none';
+                // 初期状態の非表示は style.css 側の display: none のため, インラインの値ではなく算出値で判定する
+                body.style.display = getComputedStyle(body).display === 'none' ? 'block' : 'none';
             }
         });
     });
@@ -145,8 +146,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (visible) {
                     return;
                 }
+                // 非表示は style.css 側の display: none のため, インラインで block を指定して開く.
+                // 開いた後のクリックは上の分岐でリンク先へ遷移する
                 siblings.forEach(function(c) {
-                    c.style.display = c.style.display === 'none' ? '' : 'none';
+                    c.style.display = 'block';
                 });
                 e.preventDefault();
             }

@@ -85,6 +85,28 @@ test.describe('Front Top Page (EF01)', () => {
     await expect(slider.locator('.slick-current')).toHaveAttribute('data-slick-index', String(dotCount - 1));
   });
 
+  test('EF0101-UC02-T02 TOPページ SP のドロワーで下層カテゴリを開いてから遷移する', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/');
+    await page.waitForLoadState('load');
+
+    await page.locator('.ec-headerNavSP').click();
+    const drawer = page.locator('.ec-drawerRole');
+    await expect(drawer).toHaveClass(/is_active/);
+
+    // 下層を持つカテゴリの 1 回目のクリックは遷移せずに下層を開く
+    const parentItem = drawer.locator('.ec-itemNav__nav > li', { has: page.locator(':scope > a', { hasText: 'ジェラート' }) });
+    const child = parentItem.locator(':scope > ul');
+    await expect(child).toBeHidden();
+    await parentItem.locator(':scope > a').click();
+    await expect(child).toBeVisible();
+    await expect(page).not.toHaveURL(/products\/list/);
+
+    // 開いた状態でのクリックはカテゴリの一覧へ遷移する
+    await parentItem.locator(':scope > a').click();
+    await expect(page).toHaveURL(/products\/list\?category_id=1/);
+  });
+
   test('EF0101-UC02-T01 TOPページ カテゴリ検索', async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('load');
