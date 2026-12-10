@@ -114,6 +114,33 @@ final class ProductStockCommandTest extends EccubeTestCase
         $this->assertSame([1 => 0], $this->fetchInStocks($conn));
     }
 
+    /**
+     * 重複行がある場合は, 購入処理と重ならないようメンテナンスモードでの実行を促す.
+     */
+    public function testWarnsMaintenanceModeWhenDuplicated(): void
+    {
+        $conn = $this->createLegacyConnection(withLegacy: false);
+        $conn->insert('dtb_product_class', ['id' => 1, 'stock_unlimited' => 0, 'in_stock' => 1]);
+        $this->insertProductStock($conn, 1, '8');
+        $this->insertProductStock($conn, 1, '5');
+
+        $doctor = $this->doctor($conn);
+        $this->assertSame(1, $doctor->execute([]));
+        $this->assertStringContainsString('メンテナンスモード', $doctor->getDisplay());
+
+        $sync = $this->sync($conn);
+        $this->assertSame(0, $sync->execute(['--dry-run' => true]));
+        $this->assertStringContainsString('メンテナンスモード', $sync->getDisplay());
+
+        $this->assertSame(0, $sync->execute([]));
+        $this->assertStringContainsString('メンテナンスモード', $sync->getDisplay());
+        $this->assertSame([['product_class_id' => 1, 'stock' => '5']], $this->fetchProductStocks($conn));
+
+        // 重複が無くなれば促さない
+        $this->assertSame(0, $sync->execute([]));
+        $this->assertStringNotContainsString('メンテナンスモード', $sync->getDisplay());
+    }
+
     public function testSyncDryRunDoesNotChangeDatabase(): void
     {
         $conn = $this->createLegacyConnection(withLegacy: false);

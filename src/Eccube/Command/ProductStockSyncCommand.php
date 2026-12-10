@@ -43,13 +43,23 @@ final class ProductStockSyncCommand extends Command
     protected function configure(): void
     {
         $this
+            ->setHelp(implode("\n", [
+                'dtb_product_stock の行が無い規格・重複している規格を補完し, 在庫の有無 (in_stock) を再計算します.',
+                '',
+                '行が重複している規格がある場合は, 管理画面でメンテナンスモードにしてから実行してください.',
+                '購入処理が統合で削除される行を読み込んでいると, その購入の在庫の減算が失われるおそれがあります.',
+                '',
+                '旧列 (dtb_product_class.stock) が残っている場合, 重複行は --source によらず旧列の値でまとめます.',
+                '4.3 までは旧列と dtb_product_stock の両方へ書き込みますが, 重複行は 1 行だけが更新され残りは古い値のまま残るため,',
+                '最新の値を持つのは旧列です.',
+            ]))
             ->addOption('dry-run', null, InputOption::VALUE_NONE, '修復せず, 不整合の内容だけを表示する')
             ->addOption(
                 'source',
                 null,
                 InputOption::VALUE_REQUIRED,
                 sprintf(
-                    '旧列 (dtb_product_class.stock) と在庫数がずれている場合に採用する値 (%s: dtb_product_stock / %s: 旧列). 旧列が残っている場合だけ有効',
+                    '旧列 (dtb_product_class.stock) と在庫数がずれている場合に採用する値 (%s: dtb_product_stock / %s: 旧列). 旧列が残っている場合だけ有効. 重複行は常に旧列の値でまとめる',
                     self::SOURCE_PRODUCT_STOCK,
                     self::SOURCE_PRODUCT_CLASS
                 ),
@@ -76,8 +86,16 @@ final class ProductStockSyncCommand extends Command
             return Command::INVALID;
         }
 
+        $diagnosis = $this->productStockSynchronizer->diagnose();
+        if ($diagnosis['duplicated'] !== []) {
+            $io->warning([
+                sprintf('dtb_product_stock の行が重複している規格が %d 件あります.', count($diagnosis['duplicated'])),
+                '購入処理と重なると在庫の減算が失われるおそれがあるため, 管理画面でメンテナンスモードにしてから実行してください.',
+            ]);
+        }
+
         if ($input->getOption('dry-run')) {
-            $this->renderPlan($io, $this->productStockSynchronizer->diagnose(), $hasLegacy, $source);
+            $this->renderPlan($io, $diagnosis, $hasLegacy, $source);
 
             return Command::SUCCESS;
         }

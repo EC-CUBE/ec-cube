@@ -105,7 +105,11 @@ final class DoctorProductStockCommand extends Command
         }
 
         if ($hasError) {
-            $io->error('不整合があります. bin/console eccube:product-stock:sync で修復できます (--dry-run で内容を確認できます).');
+            $messages = ['不整合があります. bin/console eccube:product-stock:sync で修復できます (--dry-run で内容を確認できます).'];
+            if ($diagnosis['duplicated'] !== []) {
+                $messages[] = '行が重複している規格があるため, 修復は管理画面でメンテナンスモードにしてから実行してください.';
+            }
+            $io->error($messages);
 
             return Command::FAILURE;
         }
