@@ -58,6 +58,28 @@ final class ProductStockCommandTest extends EccubeTestCase
         $this->assertStringContainsString('--source=product-class', $display);
     }
 
+    /**
+     * 旧列とのずれは既定の sync では解消しないため, 警告だけ出して成功で終える.
+     */
+    public function testDoctorWarnsLegacyMismatchWithoutFailure(): void
+    {
+        $conn = $this->createLegacyConnection();
+        $conn->insert('dtb_product_class', ['id' => 1, 'stock' => 0, 'stock_unlimited' => 0, 'in_stock' => 1]);
+        $this->insertProductStock($conn, 1, '4');
+
+        $tester = $this->doctor($conn);
+
+        $this->assertSame(0, $tester->execute([]));
+        $display = $tester->getDisplay();
+        $this->assertStringContainsString('--source=product-class', $display);
+        $this->assertStringContainsString('不整合はありません', $display);
+
+        $this->assertSame(0, $tester->execute(['--format' => 'json']));
+        $json = json_decode($tester->getDisplay(), true);
+        $this->assertTrue($json['ok']);
+        $this->assertSame([['product_class_id' => 1, 'product_class_stock' => '0', 'product_stock_stock' => '4']], $json['legacy_mismatched']);
+    }
+
     public function testDoctorJson(): void
     {
         $conn = $this->createLegacyConnection(withLegacy: false);

@@ -209,6 +209,55 @@ final class ProductStockSynchronizerTest extends EccubeTestCase
         $this->assertSame([1 => 1, 2 => 1], $this->fetchInStocks($conn));
     }
 
+    /**
+     * 本体のテスト DB (PostgreSQL / MySQL / SQLite) で, 行の無い規格と重複行を修復する.
+     */
+    public function testRepairOnTestDatabase(): void
+    {
+        $Product = $this->createProduct('repair-product-stock', 2);
+        /** @var list<ProductClass> $ProductClasses */
+        $ProductClasses = array_values(array_filter(
+            $Product->getProductClasses()->toArray(),
+            fn (ProductClass $ProductClass): bool => $ProductClass->isVisible()
+        ));
+        [$Missing, $Duplicated] = $ProductClasses;
+        foreach ([$Missing, $Duplicated] as $ProductClass) {
+            $ProductClass->setStockUnlimited(false);
+            $ProductClass->setStock('8');
+        }
+        $this->entityManager->flush();
+
+        $conn = $this->entityManager->getConnection();
+        $conn->executeStatement('DELETE FROM dtb_product_stock WHERE product_class_id = ?', [$Missing->getId()]);
+        $keptId = (int) $conn->fetchOne('SELECT id FROM dtb_product_stock WHERE product_class_id = ?', [$Duplicated->getId()]);
+        $this->insertProductStock($conn, $Duplicated->getId(), '5');
+        $this->entityManager->clear();
+
+        $synchronizer = new ProductStockSynchronizer($conn);
+        $diagnosis = $synchronizer->diagnose();
+        $this->assertContains($Missing->getId(), $diagnosis['missing']);
+        $this->assertContains($Duplicated->getId(), $diagnosis['duplicated']);
+
+        $result = $synchronizer->repair();
+
+        $this->assertGreaterThanOrEqual(1, $result['created']);
+        $this->assertGreaterThanOrEqual(1, $result['deduplicated']);
+        $stocks = $conn->fetchAllKeyValue(
+            'SELECT product_class_id, stock FROM dtb_product_stock WHERE product_class_id IN (?, ?)',
+            [$Missing->getId(), $Duplicated->getId()]
+        );
+        $this->assertCount(2, $stocks);
+        $this->assertSame('0', (string) $stocks[$Missing->getId()]);
+        $this->assertSame('5', (string) $stocks[$Duplicated->getId()]);
+        // 購入処理が保持する行 ID と食い違わないよう, 元の行を残す
+        $this->assertSame($keptId, (int) $conn->fetchOne('SELECT id FROM dtb_product_stock WHERE product_class_id = ?', [$Duplicated->getId()]));
+
+        $diagnosis = $synchronizer->diagnose();
+        $this->assertSame([], $diagnosis['missing']);
+        $this->assertSame([], $diagnosis['duplicated']);
+        $this->assertSame([], $diagnosis['in_stock_mismatched']);
+    }
+
     public function testRecalculateInStock(): void
     {
         $Product = $this->createProduct('recalculate-in-stock', 0);

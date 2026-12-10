@@ -14,6 +14,7 @@
 namespace Eccube\Service;
 
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Platforms\SQLitePlatform;
 
 /**
  * 在庫数の正典 (dtb_product_stock.stock) と dtb_product_class の整合を取る.
@@ -93,7 +94,7 @@ class ProductStockSynchronizer
      * - dtb_product_stock の行が無い規格は, 在庫数 0 (在庫無制限なら null) で作成する
      * - dtb_product_stock の行が重複している規格は, 最も少ない在庫数で 1 行にまとめる (売り越しを防ぐため)
      *
-     * 最後に in_stock を再計算する.
+     * 最後に, 同じトランザクションで in_stock を再計算する.
      *
      * @param bool $preferLegacy 旧列と値がずれている場合に旧列の値を採用するかどうか
      *
@@ -101,33 +102,34 @@ class ProductStockSynchronizer
      */
     public function repair(bool $preferLegacy = false): array
     {
-        if ($this->hasLegacyStockColumn()) {
-            $result = $this->syncFromLegacyStockColumn($preferLegacy);
-        } else {
-            $result = ['created' => 0, 'deduplicated' => 0, 'mismatched' => 0, 'overwritten' => 0];
-            $this->connection->transactional(function (Connection $conn) use (&$result): void {
+        $hasLegacy = $this->hasLegacyStockColumn();
+
+        // 補完と in_stock の再計算を同じトランザクションで行い, 在庫数と在庫の有無が食い違ったまま残らないようにする
+        $result = $this->connection->transactional(function (Connection $conn) use ($hasLegacy, $preferLegacy): array {
+            if ($hasLegacy) {
+                $result = $this->syncFromLegacyStockColumn($preferLegacy);
+            } else {
+                $result = ['created' => 0, 'deduplicated' => 0, 'mismatched' => 0, 'overwritten' => 0];
                 foreach ($this->findMissing($conn) as $row) {
                     $this->insertProductStock($conn, (int) $row['id'], $this->isTrue($row['stock_unlimited']) ? null : '0');
                     $result['created']++;
                 }
 
                 foreach ($this->findDuplicated($conn) as $row) {
-                    $id = (int) $row['id'];
-                    $stock = $this->isTrue($row['stock_unlimited'])
-                        ? null
-                        : $conn->fetchOne('SELECT MIN(stock) FROM dtb_product_stock WHERE product_class_id = ?', [$id]);
-                    $conn->executeStatement('DELETE FROM dtb_product_stock WHERE product_class_id = ?', [$id]);
-                    $this->insertProductStock($conn, $id, $stock === null || $stock === false ? null : (string) $stock);
-                    $result['deduplicated']++;
+                    if ($this->mergeDuplicatedProductStocks($conn, (int) $row['id'], $this->isTrue($row['stock_unlimited']))) {
+                        $result['deduplicated']++;
+                    }
                 }
-            });
-
-            if ($result['created'] > 0 || $result['deduplicated'] > 0) {
-                log_info('[ProductStockSynchronizer] dtb_product_stock を補完しました', $result);
             }
-        }
 
-        $result['in_stock_updated'] = $this->recalculateInStock();
+            $result['in_stock_updated'] = $this->recalculateInStock();
+
+            return $result;
+        });
+
+        if (!$hasLegacy && ($result['created'] > 0 || $result['deduplicated'] > 0)) {
+            log_info('[ProductStockSynchronizer] dtb_product_stock を補完しました', $result);
+        }
 
         return $result;
     }
@@ -373,6 +375,52 @@ class ProductStockSynchronizer
             [false],
             ['boolean']
         );
+    }
+
+    /**
+     * 規格の重複した dtb_product_stock の行を, 最も少ない在庫数で 1 行にまとめる.
+     *
+     * 読み取りから書き込みまでの間に購入処理が在庫を減算しても失われないよう, 対象の行をロックしてから在庫数を読む.
+     * 購入処理が保持する行 ID と食い違わないよう, 削除して作り直すのではなく ID が最も小さい行を残す
+     * (マイグレーションの補完と同じ扱い).
+     *
+     * @return bool まとめた場合は true. ロックするまでの間に重複が解消されていた場合は false
+     */
+    private function mergeDuplicatedProductStocks(Connection $conn, int $productClassId, bool $stockUnlimited): bool
+    {
+        $qb = $conn->createQueryBuilder()
+            ->select('id', 'stock')
+            ->from('dtb_product_stock')
+            ->where('product_class_id = :product_class_id')
+            ->orderBy('id')
+            ->setParameter('product_class_id', $productClassId);
+        // SQLite は FOR UPDATE に対応しない. 書き込みは 1 接続に限られるため, 読み取り後の書き込みが他の書き込みを上書きすることはない
+        if (!$conn->getDatabasePlatform() instanceof SQLitePlatform) {
+            $qb->forUpdate();
+        }
+        // ロックした読み取りは最新の値を返す (MySQL の REPEATABLE READ でもトランザクション開始時のスナップショットを読まない)
+        $rows = $qb->executeQuery()->fetchAllAssociative();
+        if (count($rows) < 2) {
+            return false;
+        }
+
+        $stock = null;
+        if (!$stockUnlimited) {
+            foreach ($rows as $row) {
+                if ($row['stock'] !== null && ($stock === null || $row['stock'] < $stock)) {
+                    $stock = $row['stock'];
+                }
+            }
+        }
+
+        $keptId = (int) $rows[0]['id'];
+        $conn->executeStatement(
+            'UPDATE dtb_product_stock SET stock = ?, update_date = CURRENT_TIMESTAMP WHERE id = ?',
+            [$stock === null ? null : (string) $stock, $keptId]
+        );
+        $conn->executeStatement('DELETE FROM dtb_product_stock WHERE product_class_id = ? AND id <> ?', [$productClassId, $keptId]);
+
+        return true;
     }
 
     /**

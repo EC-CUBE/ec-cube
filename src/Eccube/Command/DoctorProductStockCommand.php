@@ -65,10 +65,10 @@ final class DoctorProductStockCommand extends Command
         }
 
         $diagnosis = $this->productStockSynchronizer->diagnose();
+        // 旧列とのずれは不整合に含めない. 既定では dtb_product_stock の値を採用し, 修復しても残るため
         $hasError = $diagnosis['missing'] !== []
             || $diagnosis['duplicated'] !== []
-            || !empty($diagnosis['in_stock_mismatched'])
-            || !empty($diagnosis['legacy_mismatched']);
+            || !empty($diagnosis['in_stock_mismatched']);
 
         if ($format === 'json') {
             $output->writeln((string) json_encode($diagnosis + ['ok' => !$hasError], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
@@ -98,7 +98,7 @@ final class DoctorProductStockCommand extends Command
                     $row['product_stock_stock'] ?? 'NULL',
                 ], array_slice($diagnosis['legacy_mismatched'], 0, self::MAX_IDS))
             );
-            $io->note([
+            $io->warning([
                 '旧列は更新時のマイグレーションで削除されます. 値がずれている規格は dtb_product_stock の値を採用します.',
                 '旧列の値を採用する場合は, 更新の前に bin/console eccube:product-stock:sync --source=product-class を実行してください.',
             ]);
