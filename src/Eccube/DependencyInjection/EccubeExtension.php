@@ -16,6 +16,7 @@ namespace Eccube\DependencyInjection;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Tools\DsnParser;
+use Eccube\DependencyInjection\Resource\PluginStateResource;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -25,6 +26,15 @@ use Symfony\Component\Finder\Finder;
 
 class EccubeExtension extends Extension implements PrependExtensionInterface
 {
+    /**
+     * プラグインのテンプレートを上書きするディレクトリ (kernel.project_dir からの相対パス).
+     *
+     * configureTwigPaths() が [code] を @PluginCode へ登録する. 登録先を読む側
+     * (PageContentService) も同じ値から組み立て, 書き出したファイルが登録されたパスとずれないようにする.
+     * eccube_theme_app_dir はテーマの配置先の設定で, プラグインの上書き先は従来どおりこの値で固定する.
+     */
+    public const PLUGIN_TEMPLATE_OVERRIDE_DIR = 'app/template/plugin';
+
     /**
      * Loads a specific configuration.
      *
@@ -180,6 +190,11 @@ class EccubeExtension extends Extension implements PrependExtensionInterface
         $stmt = $conn->executeQuery('select * from dtb_plugin');
         $plugins = $stmt->fetchAllAssociative();
 
+        // dtb_plugin の内容をコンテナの鮮度判定に含める.
+        // これが無いと、プラグインを有効化・無効化してもコンテナが作り直されず、
+        // 下で決める eccube.plugins.enabled が DB と食い違ったまま使われる.
+        $container->addResource(new PluginStateResource(PluginStateResource::toState($plugins)));
+
         $enabled = [];
         foreach ($plugins as $plugin) {
             if (array_key_exists('enabled', $plugin) && $plugin['enabled']) {
@@ -213,7 +228,7 @@ class EccubeExtension extends Extension implements PrependExtensionInterface
 
         foreach ($enabled as $code) {
             // app/template/plugin/[plugin code]
-            $dir = $projectDir.'/app/template/plugin/'.$code;
+            $dir = $projectDir.'/'.self::PLUGIN_TEMPLATE_OVERRIDE_DIR.'/'.$code;
             if (file_exists($dir)) {
                 $paths[$dir] = $code;
             }
