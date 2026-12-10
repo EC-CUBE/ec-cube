@@ -331,18 +331,26 @@ file that was distributed with this source code.
                             modal.style.display = 'block';
                         }
 
-                        // カートブロックを更新する
-                        return fetch('{{ url('block_cart') }}', {
+                        // カートブロックを更新する.
+                        // カートへの追加は済んでいるため, 更新の成否は追加の結果 (エラーの alert とボタンの再有効化) に含めない
+                        fetch('{{ url('block_cart') }}', {
                             headers: {
                                 'Accept': 'text/html',
                                 'X-Requested-With': 'XMLHttpRequest',
                                 'ECCUBE-CSRF-TOKEN': csrfToken
                             }
-                        }).then(function(r) { return r.text(); }).then(function(html) {
+                        }).then(function(r) {
+                            if (!r.ok) {
+                                throw new Error('HTTP ' + r.status);
+                            }
+                            return r.text();
+                        }).then(function(html) {
                             var cart = document.querySelector('.ec-headerRole__cart');
                             if (cart) {
                                 cart.innerHTML = html;
                             }
+                        }).catch(function(e) {
+                            console.error(e);
                         });
                     }).catch(function() {
                         alert('{{ 'front.product.add_cart_error'|trans }}');
