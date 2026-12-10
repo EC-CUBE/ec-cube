@@ -15,10 +15,14 @@ declare(strict_types=1);
 
 namespace Eccube\Tests\Service\PurchaseFlow\Processor;
 
+use Eccube\Entity\Order;
 use Eccube\Entity\ProductClass;
+use Eccube\Entity\ProductStock;
+use Eccube\Exception\ShoppingException;
 use Eccube\Service\PurchaseFlow\Processor\StockReduceProcessor;
 use Eccube\Service\PurchaseFlow\PurchaseContext;
 use Eccube\Tests\EccubeTestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 final class StockReduceProcessorTest extends EccubeTestCase
 {
@@ -112,5 +116,62 @@ final class StockReduceProcessorTest extends EccubeTestCase
         $ProductClass = $this->entityManager->find(ProductClass::class, $ProductClass->getId());
         $this->assertInstanceOf(ProductClass::class, $ProductClass);
         $this->assertSame('0', $ProductClass->getStock());
+    }
+
+    /**
+     * 読み込んだ在庫の行が, ロックする前に削除されていた場合 (在庫の重複行の統合等) は例外とする.
+     * そのまま更新すると UPDATE が 0 件で終わり, 在庫の減算が失われるため.
+     */
+    #[DataProvider(methodName: 'provideProcess')]
+    public function testThrowsWhenProductStockDeleted(string $method): void
+    {
+        $Order = $this->createOrderAndReload('10', '3');
+        $ProductStock = $Order->getProductOrderItems()[0]->getProductClass()->getProductStock();
+        $this->assertInstanceOf(ProductStock::class, $ProductStock);
+        $this->assertSame('10', $ProductStock->getStock());
+        // 購入処理が在庫の行を読み込んだ後に, 別の処理がその行を削除した状態を再現する
+        $this->entityManager->getConnection()->executeStatement('DELETE FROM dtb_product_stock WHERE id = ?', [$ProductStock->getId()]);
+
+        // 購入処理と同じく, ロックはトランザクションの中で取る
+        $this->entityManager->beginTransaction();
+        try {
+            $this->expectException(ShoppingException::class);
+            $this->processor->{$method}($Order, new PurchaseContext());
+        } finally {
+            $this->entityManager->rollback();
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function provideProcess(): iterable
+    {
+        yield 'prepare' => ['prepare'];
+        yield 'rollback' => ['rollback'];
+    }
+
+    /**
+     * 在庫 $stock の商品を数量 $quantity で受注し, エンティティマネージャを空にして受注を読み直す.
+     */
+    private function createOrderAndReload(string $stock, string $quantity): Order
+    {
+        $ProductClass = $this->createProduct('test', 1)->getProductClasses()[0];
+        $this->assertInstanceOf(ProductClass::class, $ProductClass);
+        $ProductClass->setStockUnlimited(false);
+        $ProductClass->setStock($stock);
+        $ProductClass->getProductStock()->setStock($stock);
+
+        $Order = $this->createOrderWithProductClasses($this->createCustomer(), [$ProductClass]);
+        $Order->getProductOrderItems()[0]->setQuantity($quantity);
+        $this->entityManager->persist($ProductClass);
+        $this->entityManager->flush();
+        $orderId = $Order->getId();
+        $this->entityManager->clear();
+
+        $Order = $this->entityManager->find(Order::class, $orderId);
+        $this->assertInstanceOf(Order::class, $Order);
+
+        return $Order;
     }
 }
