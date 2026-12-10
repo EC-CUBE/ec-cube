@@ -52,20 +52,15 @@ file that was distributed with this source code.
             var priceBackgroundColor = 'rgba(58, 115, 188, 1)';
             var priceBorderColor = 'rgba(255, 255, 255, 0)';
 
-            var csrfMeta = document.querySelector('meta[name="eccube-csrf-token"]');
-            var csrfToken = csrfMeta ? csrfMeta.content : '';
-
             var hideLoading = function() {
                 var loading = document.getElementById('loading');
                 if (loading) loading.style.display = 'none';
             };
 
-            fetch('{{ url('admin_homepage_sale') }}', {
+            window.eccubeFetch('{{ url('admin_homepage_sale') }}', {
                 method: 'GET',
                 headers: {
-                    'Accept': 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest',
-                    'ECCUBE-CSRF-TOKEN': csrfToken
+                    'Accept': 'application/json'
                 }
             }).then(function(response) {
                 if (!response.ok) {

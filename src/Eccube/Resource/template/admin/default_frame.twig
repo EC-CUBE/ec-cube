@@ -24,7 +24,8 @@ file that was distributed with this source code.
     {% block stylesheet %}{% endblock %}
     <script>
         document.addEventListener('DOMContentLoaded', function() {
-            var csrfToken = document.querySelector('meta[name="eccube-csrf-token"]').content;
+            var csrfMeta = document.querySelector('meta[name="eccube-csrf-token"]');
+            var csrfToken = csrfMeta ? csrfMeta.content : '';
             $.ajaxSetup({ headers: { 'ECCUBE-CSRF-TOKEN': csrfToken } });
             window.eccubeFetch = function(url, options) {
                 options = options || {};

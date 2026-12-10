@@ -203,15 +203,11 @@ file that was distributed with this source code.
                         maxLines: 20
                     });
 
-                    var csrfMeta = document.querySelector('meta[name="eccube-csrf-token"]');
-                    var csrfToken = csrfMeta ? csrfMeta.content : '';
                     var url = '{{ url('admin_content_layout_view_block') }}' + '?id=' + encodeURIComponent(blockId);
-                    fetch(url, {
+                    window.eccubeFetch(url, {
                         method: 'GET',
                         headers: {
-                            'Accept': 'application/json',
-                            'X-Requested-With': 'XMLHttpRequest',
-                            'ECCUBE-CSRF-TOKEN': csrfToken
+                            'Accept': 'application/json'
                         }
                     }).then(function(response) {
                         if (!response.ok) {
