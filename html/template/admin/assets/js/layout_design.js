@@ -14,6 +14,10 @@
  * layout.twig のコンテキストメニューからも window.updateUpDown として呼ばれる.
  */
 var updateUpDown = function(sortable) {
+    // プラグインが jQuery オブジェクトを渡す呼び出し (window.updateUpDown($('#position_3'))) も受け付ける
+    if (window.jQuery && sortable instanceof window.jQuery) {
+        sortable = sortable.get(0);
+    }
     var blocks = Array.from(sortable.children).filter(function(el) {
         return el.tagName === 'DIV' && !el.classList.contains('sortable-chosen');
     });
@@ -60,7 +64,6 @@ document.addEventListener('DOMContentLoaded', function() {
             // 同じ group のセクション間でブロックを移動できる
             group: 'layout-blocks',
             draggable: '.block',
-            ghostClass: 'placeholder',
             animation: 150,
             onEnd: function(evt) {
                 togglePlaceholder(evt.from);
