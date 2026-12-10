@@ -16,6 +16,7 @@ namespace Eccube\Service;
 use Doctrine\ORM\EntityManagerInterface;
 use Eccube\Attribute\EntityExtension;
 use Eccube\Common\EccubeConfig;
+use Eccube\Util\FilesystemUtil;
 use PhpCsFixer\Tokenizer\CT;
 use PhpCsFixer\Tokenizer\Token;
 use PhpCsFixer\Tokenizer\Tokens;
@@ -80,12 +81,12 @@ class EntityProxyService
             $projectDir = str_replace('\\', '/', $this->eccubeConfig->get('kernel.project_dir'));
 
             // baseDir e.g. /src/Eccube/Entity and /app/Plugin/PluginCode/Entity
-            $baseDir = str_replace($projectDir, '', str_replace($baseName, '', $fileName));
+            $baseDir = FilesystemUtil::replacePathPrefix(str_replace($baseName, '', $fileName), $projectDir);
             if (!file_exists($outputDir.$baseDir)) {
                 mkdir($outputDir.$baseDir, 0755, true);
             }
 
-            $file = ltrim(str_replace($projectDir, '', $fileName), '/');
+            $file = ltrim(FilesystemUtil::replacePathPrefix($fileName, $projectDir), '/');
             $code = $entityTokens->generateCode();
             $generatedFiles[] = $outputFile = $outputDir.'/'.$file;
 
