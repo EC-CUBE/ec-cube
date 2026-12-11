@@ -4,11 +4,13 @@ FROM php:${TAG}
 ENV APACHE_DOCUMENT_ROOT /var/www/html
 
 # bullseye は Debian のサポート終了により deb.debian.org から取得できなくなったため archive.debian.org を参照する
-RUN sed -ri -e 's!deb\.debian\.org/debian-security!archive.debian.org/debian-security!' \
-    -e 's!deb\.debian\.org/debian!archive.debian.org/debian!' \
-    -e '/bullseye-updates/d' /etc/apt/sources.list \
-  && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99archive \
-  ;
+# （bookworm 以降は /etc/apt/sources.list が無く、対象外）
+RUN if grep -qs bullseye /etc/apt/sources.list; then \
+    sed -ri -e 's!deb\.debian\.org/debian-security!archive.debian.org/debian-security!' \
+      -e 's!deb\.debian\.org/debian!archive.debian.org/debian!' \
+      -e '/bullseye-updates/d' /etc/apt/sources.list \
+    && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99archive; \
+  fi
 
 RUN apt update \
   && apt upgrade -y \
