@@ -59,7 +59,7 @@ runs:
       run: |
         echo "::set-output name=dir::$(composer config cache-files-dir)"
 
-    - uses: actions/cache@v1
+    - uses: actions/cache@v4
       with:
         path: ${{ steps.composer-cache.outputs.dir }}
         key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
@@ -138,7 +138,7 @@ runs:
       run: |
         echo "APP_ENV=codeception" > .env
         export DISPLAY=:99
-        chromedriver --url-base=/wd/hub &
+        chromedriver --port=9515 --url-base=/wd/hub &
         echo ">>> Started chrome-driver"
         sudo Xvfb -ac :99 -screen 0 1280x1024x24 > /dev/null 2>&1 &
         echo ">>> Started xvfb"
