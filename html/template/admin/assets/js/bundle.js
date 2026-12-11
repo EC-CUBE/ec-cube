@@ -17,7 +17,8 @@ const acePath = new URL('ace/', bundleSrc).href;
 // ace/snippets/foo が ace/foo.js に解決されて逆に壊れる (未設定なら basePath へフォールバックする)。
 ['basePath', 'modePath', 'themePath', 'workerPath'].forEach((key) => window.ace.config.set(key, acePath));
 
-require('jquery.qrcode');
+const qrcode = require('qrcode-generator');
+global.qrcode = qrcode;
 
 // 並び替え (ドラッグ & ドロップ) は SortableJS を使う。jQuery UI は撤去した (#6943)。
 // 管理画面のテンプレートとプラグインから window.Sortable で参照する。

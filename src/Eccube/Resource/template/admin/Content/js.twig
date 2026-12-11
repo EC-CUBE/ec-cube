@@ -42,33 +42,39 @@
             editor.resize();
         }).observe(document.getElementById('editor'));
 
-        var $save_button = $('#save-button');
+        var saveButton = document.getElementById('save-button');
         // サーバー側で無効化されているかを JS へ渡す
         var isReadOnly = {% if isReadOnlyScreen|default(false) %}true{% else %}false{% endif %};
-        editor.getSession().on("changeAnnotation", function(){
+        editor.getSession().on('changeAnnotation', function() {
             // 読み取り専用のときはサーバー側で保存ボタンを無効化しているため, 構文チェックで有効へ戻さない
             if (isReadOnly) {
                 return;
             }
             var annot = editor.getSession().getAnnotations();
-            for (var key in annot){
+            for (var key in annot) {
                 if (annot.hasOwnProperty(key)) {
                     console.log(annot[key]);
                     if (annot[key].type && annot[key].type == 'error') {
-                        $save_button.prop('disabled', true);
+                        if (saveButton) saveButton.disabled = true;
                         break;
                     } else {
-                        $save_button.prop('disabled', false);
+                        if (saveButton) saveButton.disabled = false;
                     }
                 }
             }
             if (typeof(annot) == 'object' && annot.length < 1) {
-                $save_button.prop('disabled', false);
+                if (saveButton) saveButton.disabled = false;
             }
         });
-        $('#content_js_form').on('submit', function(elem) {
-            $('#form_js').val(editor.getValue());
-        });
+        var jsForm = document.getElementById('content_js_form');
+        if (jsForm) {
+            jsForm.addEventListener('submit', function() {
+                var hidden = document.getElementById('form_js');
+                if (hidden) {
+                    hidden.value = editor.getValue();
+                }
+            });
+        }
     </script>
 {% endblock %}
 {% block main %}

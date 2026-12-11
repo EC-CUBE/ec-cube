@@ -597,4 +597,58 @@ test.describe('Admin Order (EA04)', () => {
     await modal.locator('[data-bs-dismiss="modal"]').first().click();
     await expect(page.locator('[id^="order_memo_"].modal.show')).toHaveCount(0);
   });
+
+  test('order_受注編集 保存済みのお届け時間が画面を開いても保持される', async ({ page }) => {
+    await goOrderList(page);
+    await searchOrder(page, 'order1');
+    await expect(page.locator(searchResultMsg)).not.toContainText('検索結果：0件が該当しました');
+    await page.locator('#search_result tbody tr:first-child a.action-edit').click();
+    await page.waitForLoadState('load');
+    await expect(page.locator(pageTitle)).toContainText('受注登録');
+
+    // お届け時間の選択肢を持つ配送業者 (サンプル業者: 午前 / 午後) を選び, 午後を保存する
+    await page.locator('#order_Shipping_Delivery').selectOption({ label: 'サンプル業者' });
+    await page.locator('#order_Shipping_DeliveryTime').selectOption({ label: '午後' });
+    await page.locator('#form1 button[value="register"]').click();
+    await page.waitForLoadState('load');
+    await expect(page.locator('.alert-success').first()).toContainText('保存しました');
+
+    // 開き直しても, サーバーが描画した選択値が JS の初期化で消えない
+    await page.reload();
+    await page.waitForLoadState('load');
+    await expect(page.locator('#order_Shipping_DeliveryTime option:checked')).toHaveText('午後');
+  });
+
+  test('order_納品書アイコン 別窓を開いても元のタブは一覧に留まる', async ({ page }) => {
+    await goOrderList(page);
+    await searchOrder(page, '');
+    await expect(page.locator(searchResultMsg)).not.toContainText('検索結果：0件が該当しました');
+    const listUrl = page.url();
+
+    await page.evaluate(() => document.querySelectorAll('.tooltip').forEach((el) => el.remove()));
+    const [popup] = await Promise.all([
+      page.waitForEvent('popup'),
+      page.locator('#search_result .pdf-print').first().click(),
+    ]);
+    await popup.waitForLoadState('load');
+    await expect(popup.locator('.c-pageTitle')).toContainText('納品書出力');
+
+    // リンクの既定動作が止まっていないと, 元のタブも納品書出力の URL へ遷移する
+    await page.waitForTimeout(1000);
+    expect(page.url()).toBe(listUrl);
+    await expect(page.locator(searchResultMsg)).toBeVisible();
+
+    await popup.close();
+  });
+
+  test('order_検索結果 0 件でも画面の JS が例外で止まらない', async ({ page }) => {
+    const errors: Error[] = [];
+    page.on('pageerror', (error) => errors.push(error));
+
+    await goOrderList(page);
+    await searchOrder(page, 'no-such-order-for-e2e');
+    await expect(page.locator(searchErrorMsg).first()).toContainText('検索条件に合致するデータが見つかりませんでした');
+
+    expect(errors).toEqual([]);
+  });
 });
