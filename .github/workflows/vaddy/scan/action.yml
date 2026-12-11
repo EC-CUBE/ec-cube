@@ -70,10 +70,16 @@ runs:
         vendor/bin/codecept -vvv run -g vaddy acceptance --env chrome,local,vaddy --html report.html ${{ inputs.command }} || true
         vendor/bin/codecept -vvv run acceptance --env chrome,local,vaddy VaddyCest:commit
 
+    # upload-artifact v4 は同じ run で同名の artifact を上げられないため、呼び出しごとに名前を変える
+    - name: Generate report name
+      id: report-name
+      shell: bash
+      run: echo "name=crawl-reports-$(date +%s%N)" >> "$GITHUB_OUTPUT"
+
     - name: Upload report
       uses: actions/upload-artifact@v4
       with:
-        name: crawl-reports
+        name: ${{ steps.report-name.outputs.name }}
         path: codeception/_output/**/*
 
     - name: "VAddy: disconnect"
