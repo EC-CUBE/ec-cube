@@ -43,7 +43,7 @@ class CartServiceExtension
     {
         $Carts = $this->cartService->getCarts();
 
-        return array_reduce($Carts, fn (string $total, Cart $Cart) => bcadd($total, $Cart->getTotalPrice()), '0');
+        return array_reduce($Carts, fn (string $total, Cart $Cart) => bcadd($total, $Cart->getTotalPrice(), 2), '0');
     }
 
     #[AsTwigFunction(name: 'get_carts_total_quantity', isSafe: ['all'])]

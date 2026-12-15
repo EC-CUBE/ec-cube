@@ -16,6 +16,7 @@ declare(strict_types=1);
 namespace Eccube\Tests\Service\PurchaseFlow\Processor;
 
 use Eccube\Entity\BaseInfo;
+use Eccube\Entity\DeliveryFee;
 use Eccube\Entity\Order;
 use Eccube\Entity\OrderItem;
 use Eccube\Entity\Product;
@@ -98,6 +99,46 @@ final class DeliveryFeeProcessorTest extends EccubeTestCase
         /** @var OrderItem $DeliveryFee */
         $DeliveryFee = current($this->getDeliveryFees($Order));
         $this->assertEquals($deliveryFee * $quantity + $deliveryOriginal, $DeliveryFee->getTotalPrice());
+    }
+
+    /**
+     * 小数を含む商品ごとの送料を切り捨てずに送料明細へ加算する.
+     */
+    public function testProcessWithDecimalDeliveryFeePerProduct()
+    {
+        $BaseInfo = $this->BaseInfoRepository->get();
+        $BaseInfo->setOptionProductDeliveryFee(true);
+        $this->entityManager->flush($BaseInfo);
+        $this->ProductClass->setDeliveryFee('10.55');
+        $this->entityManager->flush($this->ProductClass);
+
+        $processor = static::getContainer()->get(DeliveryFeePreprocessor::class);
+        /** @var Order $Order */
+        $Order = static::getContainer()->get(Generator::class)->createOrder($this->createCustomer(), [$this->ProductClass]);
+
+        $quantity = '0';
+        foreach ($Order->getProductOrderItems() as $OrderItem) {
+            $quantity = bcadd($quantity, $OrderItem->getQuantity(), 0);
+        }
+
+        $Shipping = $Order->getShippings()->first();
+        $DeliveryFeeEntity = $this->entityManager->getRepository(DeliveryFee::class)->findOneBy([
+            'Delivery' => $Shipping->getDelivery(),
+            'Pref' => $Shipping->getPref(),
+        ]);
+        $fee = $DeliveryFeeEntity ? $DeliveryFeeEntity->getFee() : '0';
+
+        foreach ($Order->getOrderItems() as $OrderItem) {
+            if ($OrderItem->isDeliveryFee()) {
+                $Order->getOrderItems()->removeElement($OrderItem);
+            }
+        }
+
+        $processor->process($Order, new PurchaseContext());
+
+        /** @var OrderItem $DeliveryFee */
+        $DeliveryFee = current($this->getDeliveryFees($Order));
+        $this->assertSame(bcadd($fee, bcmul('10.55', $quantity, 2), 2), $DeliveryFee->getPrice());
     }
 
     private function getDeliveryFees(Order $Order)
