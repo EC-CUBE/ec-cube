@@ -69,7 +69,7 @@ class AddPointProcessor extends ItemHolderPostValidator
 
                 // ポイント = round(単価 * ポイント付与率) * 数量
                 // 1 個あたりのポイントを丸めてから数量を掛ける. 数量を掛けてから丸めると, 端数の扱いが 4.3 以前と変わる.
-                $unitPoint = (string) round((float) bcdiv(bcmul((string) $item->getPrice(), $pointRate, 2), '100', 4));
+                $unitPoint = bcround(bcdiv(bcmul((string) $item->getPrice(), $pointRate, 2), '100', 4));
                 $point = bcmul($unitPoint, $item->getQuantity(), 0);
 
                 return bcadd($carry, $point);

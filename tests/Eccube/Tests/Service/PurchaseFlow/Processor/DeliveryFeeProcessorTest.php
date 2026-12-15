@@ -104,7 +104,7 @@ final class DeliveryFeeProcessorTest extends EccubeTestCase
     /**
      * 小数を含む商品ごとの送料を切り捨てずに送料明細へ加算する.
      */
-    public function testProcessWithDecimalDeliveryFeePerProduct()
+    public function testProcessWithDecimalDeliveryFeePerProduct(): void
     {
         $BaseInfo = $this->BaseInfoRepository->get();
         $BaseInfo->setOptionProductDeliveryFee(true);

@@ -46,7 +46,7 @@ final class CustomerPurchaseInfoProcessorTest extends EccubeTestCase
      *
      * @throws PurchaseException
      */
-    public function testCommitKeepsDecimalBuyTotal()
+    public function testCommitKeepsDecimalBuyTotal(): void
     {
         $Customer = $this->createCustomer();
         $Customer->setBuyTotal('100.25');

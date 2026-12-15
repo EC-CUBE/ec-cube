@@ -267,7 +267,7 @@ final class PointProcessorTest extends EccubeTestCase
      */
     #[DataProvider(methodName: 'addPointPerUnitRoundingProvider')]
     #[Group(name: 'decimal')]
-    public function testAddPointRoundsPerUnit($price, $quantity, $addPoint)
+    public function testAddPointRoundsPerUnit(string $price, string $quantity, string $addPoint): void
     {
         $this->BaseInfo->setBasicPointRate('1');
 
@@ -300,13 +300,16 @@ final class PointProcessorTest extends EccubeTestCase
         yield ['10.99', '100', '0'];
         // round(149.99 * 0.01) * 2 = 1 * 2
         yield ['149.99', '2', '2'];
+        // 1 個あたりのポイントが 1e14 以上でも指数表記にならない: round(10000000000000000 * 0.01) * 数量
+        yield ['10000000000000000', '0', '0'];
+        yield ['10000000000000000', '2', '200000000000000'];
     }
 
     /**
      * 小数を含む通貨で, 利用ポイントが支払い金額を 1 未満の差で上回る場合もエラーにする.
      */
     #[Group(name: 'decimal')]
-    public function testUsePointOverDecimalPrice()
+    public function testUsePointOverDecimalPrice(): void
     {
         $Customer = new Customer();
         $Customer->setPoint('10000');

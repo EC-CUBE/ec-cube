@@ -105,7 +105,7 @@ final class DeliveryFeeFreeByShippingProcessorTest extends EccubeTestCase
      */
     #[DataProvider(methodName: 'deliveryFreeAmountDecimalProvider')]
     #[Group(name: 'decimal')]
-    public function testWithDeliveryFreeAmountDecimalPrice($deliveryFreeAmount, $expectedFee)
+    public function testWithDeliveryFreeAmountDecimalPrice(string $deliveryFreeAmount, string $expectedFee): void
     {
         $this->newBaseInfo($deliveryFreeAmount, '0');
         $processor = new DeliveryFeeFreeByShippingPreprocessor($this->baseInfoRepository);
