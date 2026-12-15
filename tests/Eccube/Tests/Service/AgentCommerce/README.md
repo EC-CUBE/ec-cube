@@ -61,6 +61,22 @@ ECCUBE_UCP_SCHEMA_DIR=/path/to/ucp/source/schemas vendor/bin/phpunit tests/Eccub
 
 CI (`.github/workflows/unit-test.yml` / `coverage.yml`) はリリースタグ `v2026-04-08` を自動で clone します。
 
+### バリデータが評価しないキーワード
+
+UCP schema は draft 2020-12 で書かれていますが、`justinrainbow/json-schema` は次のキーワードを**評価せず黙って
+通します** (`CHECK_MODE_STRICT` は 2020-12 の schema に対して例外になるため回避策になりません)。
+UCP の契約テストすべて (profile / checkout / catalog) に効く制限なので、これらで表された制約は
+schema 検証が緑でも担保されていません。担保が必要なものは手書きの断言で補います。
+
+| キーワード | UCP schema での主な使い所 | 手書きの断言 |
+|---|---|---|
+| `propertyNames` | `ucp.json` のレジストリキー (reverse-domain 名)・`supported_versions` のキー | `UcpDiscoveryControllerTest::testRegistryKeysAreReverseDomain` |
+| `if` / `then` | `types/total.json` の金額の符号 (discount は負、subtotal / fulfillment / tax / fee は非負)、`types/totals.json` の未知の type の `display_text` 必須、`types/pagination.json` | `UcpCheckoutSchemaContractTest::assertTotalsSemantics` (pagination は未担保) |
+| `contains` (`minContains` / `maxContains`) | `types/totals.json` の「subtotal と total をちょうど 1 件ずつ含む」 | `UcpCheckoutSchemaContractTest::assertTotalsSemantics` |
+
+負例テストを書くときは、変異させる制約がこれらのキーワードで表されていないことを確かめてください
+(表されていると、バリデータが評価しないため負例が成立しません)。
+
 ## ライセンス / 出所
 
 - **ACP** schema: [agentic-commerce-protocol](https://github.com/agentic-commerce-protocol/agentic-commerce-protocol) `spec/2026-04-17` (Apache-2.0)

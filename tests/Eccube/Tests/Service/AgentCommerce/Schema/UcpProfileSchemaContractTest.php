@@ -37,6 +37,13 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
  * 存在しないため、本テストは `ucp` メンバのみを対象とする. 配信文書 (空レジストリの {} 正規化を
  * 含む) は Web テスト UcpDiscoveryControllerTest::testProfileConformsToOfficialBusinessSchema で検証する.
  *
+ * schema では担保できないもの (手書き断言の担当):
+ * - `capabilities` は business_schema の required ではない (required は services / payment_handlers のみ)
+ *   ため、capability が丸ごと消える退行は schema 検証を通過する. capability の有無は
+ *   UcpDiscoveryControllerTest (testCatalogCapabilityAndServiceAlwaysDeclared 等) が担保する.
+ * - レジストリキーの reverse-domain 制約は `propertyNames` で表現されており、justinrainbow/json-schema は
+ *   評価しない (README「評価されないキーワード」参照). UcpDiscoveryControllerTest::testRegistryKeysAreReverseDomain が担保する.
+ *
  * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/ucp.json#L80 ($defs/base: services / capabilities / payment_handlers は reverse-domain キー → エントリ配列)
  * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/ucp.json#L174 ($defs/business_schema: services / payment_handlers 必須)
  * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/service.json#L58 (business_schema: transport=rest は endpoint 必須)
@@ -62,10 +69,13 @@ final class UcpProfileSchemaContractTest extends TestCase
     }
 
     /**
-     * 空の payment_handlers は JSON object {} でなければならない.
-     * 連想配列経由では空の PHP 配列が [] になり検証できないため、生 JSON で検証する.
+     * schema 側の要件確認: 空の payment_handlers は JSON object {} として受け入れられる.
+     *
+     * 連想配列経由では空の PHP 配列が [] になり検証できないため、builder の出力を {} に置き換えてから
+     * 生 JSON で検証する. したがって本テストは builder の退行を検知しない ({} への正規化は
+     * UcpDiscoveryController の担当で、UcpDiscoveryControllerTest::testProfileConformsToOfficialBusinessSchema が担保する).
      */
-    public function testProfileWithEmptyPaymentHandlersMatchesUcpBusinessSchema(): void
+    public function testBusinessSchemaAcceptsEmptyPaymentHandlersObject(): void
     {
         $ucp = $this->buildProfile(paymentHandlers: [])['ucp'];
         $ucp['payment_handlers'] = new \stdClass();

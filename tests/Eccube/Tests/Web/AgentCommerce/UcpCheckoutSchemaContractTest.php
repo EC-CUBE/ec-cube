@@ -36,16 +36,23 @@ use Symfony\Component\HttpFoundation\Response;
  * 補填してから検証する. 補填は「当該要件がまだ未充足であること」を先に断言するため、修正が landing
  * すると意図的に失敗し、補填の撤去と incomplete テストの有効化を促す.
  *
+ * justinrainbow/json-schema は draft 2020-12 の `if` / `then` / `contains` を評価しないため、
+ * types/totals.json・types/total.json がそれらで表す制約 (subtotal / total をちょうど 1 件ずつ含む、
+ * 金額の符号、未知の type は display_text 必須) は assertTotalsSemantics() の手書き断言で補う.
+ *
  * schema 未取得環境では markTestSkipped (取得手順は tests/Eccube/Tests/Service/AgentCommerce/README.md).
  *
  * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/shopping/checkout.json#L8 (required: ucp, id, line_items, status, currency, totals, links)
  * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/ucp.json#L213 ($defs/response_checkout_schema: payment_handlers 必須)
  * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/shopping/types/message_error.json#L6 (required: type, code, content, severity)
  * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/shopping/types/message_warning.json#L6 (required: type, code, content)
+ * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/shopping/types/totals.json (contains: subtotal / total ちょうど 1 件、if/then: 未知の type は display_text 必須)
+ * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/shopping/types/total.json (if/then: discount は負、subtotal / fulfillment / tax / fee は非負)
  */
 final class UcpCheckoutSchemaContractTest extends EccubeTestCase
 {
     use SchemaValidatorTrait;
+    use UcpCheckoutPayloadTrait;
 
     private const CHECKOUT_SCHEMA_REF = 'https://ucp.dev/schemas/shopping/checkout.json';
 
@@ -69,7 +76,7 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
     {
         $productClassId = $this->createPurchasableProductClassId();
 
-        $raw = $this->requestJson('POST', '/ucp/checkout-sessions', $this->createPayload($productClassId, withAddress: false));
+        $raw = $this->requestJson('POST', '/ucp/checkout-sessions', $this->createPayload($productClassId, withAddress: false, quantity: 2));
         $this->assertSame(Response::HTTP_CREATED, $this->client->getResponse()->getStatusCode(), $raw);
         $this->assertSame('incomplete', json_decode($raw, true)['status'] ?? null, '住所未確定の create は incomplete を返す前提');
 
@@ -81,7 +88,7 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
         $productClassId = $this->createPurchasableProductClassId();
         $sessionId = $this->createSession($productClassId, withAddress: false);
 
-        $raw = $this->requestJson('PUT', '/ucp/checkout-sessions/'.$sessionId, $this->createPayload($productClassId));
+        $raw = $this->requestJson('PUT', '/ucp/checkout-sessions/'.$sessionId, $this->createPayload($productClassId, quantity: 2));
         $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), $raw);
         $this->assertSame('ready_for_complete', json_decode($raw, true)['status'] ?? null, '住所確定後の update は ready_for_complete を返す前提');
 
@@ -216,6 +223,38 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
         }
 
         $this->assertValidUcpJson(self::CHECKOUT_SCHEMA_REF, (string) json_encode($document), $message);
+        $this->assertTotalsSemantics($document);
+    }
+
+    /**
+     * バリデータが評価しない totals の制約 (`contains` / `if`-`then`) を手書きで断言する.
+     */
+    private function assertTotalsSemantics(\stdClass $document): void
+    {
+        $this->assertIsArray($document->totals ?? null, 'checkout.totals MUST be an array.');
+
+        $counts = ['subtotal' => 0, 'total' => 0];
+        foreach ($document->totals as $i => $entry) {
+            $type = $entry->type ?? null;
+            $amount = $entry->amount ?? null;
+            $this->assertIsString($type, sprintf('totals[%d].type MUST be a string.', $i));
+            $this->assertIsInt($amount, sprintf('totals[%d].amount MUST be an integer (minor units).', $i));
+
+            if (array_key_exists($type, $counts)) {
+                ++$counts[$type];
+            }
+
+            if (in_array($type, ['discount', 'items_discount'], true)) {
+                $this->assertLessThan(0, $amount, sprintf('MUST: totals[%d] of type "%s" MUST have a negative amount (total.json: exclusiveMaximum 0).', $i, $type));
+            } elseif (in_array($type, ['subtotal', 'fulfillment', 'tax', 'fee'], true)) {
+                $this->assertGreaterThanOrEqual(0, $amount, sprintf('MUST: totals[%d] of type "%s" MUST have a non-negative amount (total.json: minimum 0).', $i, $type));
+            } elseif ($type !== 'total') {
+                $this->assertObjectHasProperty('display_text', $entry, sprintf('MUST: totals[%d] of non well-known type "%s" MUST carry display_text (totals.json if/then).', $i, $type));
+            }
+        }
+
+        $this->assertSame(1, $counts['subtotal'], 'MUST: totals MUST contain exactly one subtotal entry (totals.json contains + minContains/maxContains).');
+        $this->assertSame(1, $counts['total'], 'MUST: totals MUST contain exactly one total entry (totals.json contains + minContains/maxContains).');
     }
 
     /**
@@ -229,6 +268,14 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
         foreach ($document->messages ?? [] as $entry) {
             $entry->code ??= self::PLACEHOLDER_MESSAGE_CODE;
         }
+
+        // 基点そのものが適合していることを先に確かめ、負例の失敗を変異の効果だけに限定する.
+        $this->assertValidUcpJson(
+            self::CHECKOUT_SCHEMA_REF,
+            (string) json_encode($document),
+            'The negative-case baseline MUST itself satisfy shopping/checkout.json.'
+        );
+        $this->assertTotalsSemantics($document);
 
         return $document;
     }
@@ -255,7 +302,7 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
 
     private function createSession(int $productClassId, bool $withAddress = true): string
     {
-        $raw = $this->requestJson('POST', '/ucp/checkout-sessions', $this->createPayload($productClassId, $withAddress));
+        $raw = $this->requestJson('POST', '/ucp/checkout-sessions', $this->createPayload($productClassId, $withAddress, quantity: 2));
         $this->assertSame(Response::HTTP_CREATED, $this->client->getResponse()->getStatusCode(), $raw);
         $sessionId = json_decode($raw, true)['id'] ?? null;
         $this->assertIsString($sessionId);
@@ -271,34 +318,5 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
         $this->client->request($method, $uri, [], [], ['CONTENT_TYPE' => 'application/json'], (string) json_encode($body));
 
         return (string) $this->client->getResponse()->getContent();
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function createPayload(int $productClassId, bool $withAddress = true): array
-    {
-        $payload = [
-            'currency' => 'JPY',
-            'line_items' => [['item' => ['id' => (string) $productClassId], 'quantity' => 2]],
-            'buyer' => ['first_name' => '太郎', 'last_name' => '山田', 'email' => 'ucp-agent@example.com', 'phone_number' => '0612345678'],
-        ];
-
-        if ($withAddress) {
-            $payload['fulfillment'] = [
-                'destinations' => [[
-                    'id' => 'dest-1',
-                    'last_name' => '山田',
-                    'first_name' => '太郎',
-                    'postal_code' => '5300001',
-                    'address_region' => '大阪府',
-                    'address_locality' => '大阪市北区',
-                    'street_address' => '梅田1-1-1',
-                    'phone_number' => '0612345678',
-                ]],
-            ];
-        }
-
-        return $payload;
     }
 }
