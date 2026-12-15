@@ -289,4 +289,34 @@ final class TwoFactorAuthControllerTest extends AbstractAdminWebTestCase
         $this->assertTrue($this->client->getResponse()->isSuccessful());
         $this->assertNull($this->memberRepository->find($Member->getId())->getTwoFactorAuthKey());
     }
+
+    /**
+     * 保存済みの auth_key が base32 でなくても、認証画面は 500 にせず再入力のエラーにする.
+     */
+    public function testAuthWithStoredInvalidAuthKey(): void
+    {
+        if (!$this->twoFactorAuthService->isEnabled()) {
+            $this->markTestSkipped('2FAが無効のためスキップ');
+        }
+
+        $Member = $this->createMember();
+        $Member->setTwoFactorAuthEnabled(true);
+        $Member->setTwoFactorAuthKey('invalid-key!');
+        $this->entityManager->persist($Member);
+        $this->entityManager->flush();
+        $this->loginTo($Member);
+
+        $crawler = $this->client->request(Request::METHOD_GET, $this->generateUrl('admin_two_factor_auth'));
+        $token = $crawler->filter('input[name="admin_two_factor_auth[_token]"]')->attr('value');
+
+        $crawler = $this->client->request(Request::METHOD_POST, $this->generateUrl('admin_two_factor_auth'), [
+            'admin_two_factor_auth' => [
+                'device_token' => '123456',
+                '_token' => $token,
+            ],
+        ]);
+
+        $this->assertTrue($this->client->getResponse()->isSuccessful());
+        $this->assertGreaterThan(0, $crawler->filter('.text-danger')->count(), 'エラーメッセージが表示されるべき');
+    }
 }
