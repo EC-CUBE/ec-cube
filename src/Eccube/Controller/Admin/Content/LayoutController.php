@@ -32,7 +32,6 @@ use Symfony\Bridge\Twig\Attribute\Template;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Attribute\Route;
@@ -222,17 +221,16 @@ class LayoutController extends AbstractController
 
     /**
      * @param string $id
+     *
+     * @return RedirectResponse|array<string, mixed>
      */
     #[Route(path: '/%eccube_admin_route%/content/layout/{id}/preview', name: 'admin_content_layout_preview', requirements: ['id' => '\d+'], methods: ['POST'])]
-    public function preview(Request $request, $id): Response
+    #[Template(template: '@admin/Content/layout.twig')] // 入力エラーの場合は edit() と同じ画面を再表示する
+    public function preview(Request $request, $id): RedirectResponse|array
     {
         $form = $request->get('admin_layout');
         $this->isPreview = true;
 
-        $previewPageId = is_array($form) ? IdUtil::toId($form['Page'] ?? null) : null;
-        $result = $this->edit($request, $id, $previewPageId);
-
-        // 入力エラーの場合は edit() と同じ画面を再表示する (preview には #[Template] が無い)
-        return is_array($result) ? $this->render('@admin/Content/layout.twig', $result) : $result;
+        return $this->edit($request, $id, is_array($form) ? IdUtil::toId($form['Page'] ?? null) : null);
     }
 }
