@@ -46,7 +46,11 @@ RUN composer install --no-interaction --no-scripts --no-plugins --ignore-platfor
 RUN bin/phpunit --version
 
 # .env が無いと、本番環境（APP_ENV=prod）の起動時にインストーラーへ転送される
-RUN cp -p .env.dist .env
+# php.ini-production は variables_order に E を含まないため、起動時に渡した APP_ENV が $_SERVER に載らず、
+# index.php は .env を読む。.env.dist のままだと dev・デバッグ有効（/_profiler/ が開く）で動くため、本番の値にする
+RUN cp -p .env.dist .env \
+  && sed -i -e 's/^APP_ENV=.*/APP_ENV=prod/' -e 's/^APP_DEBUG=.*/APP_DEBUG=0/' .env \
+  && grep -E '^APP_(ENV|DEBUG)=' .env
 
 # SQLite は CREATE DATABASE が無いため schema:create だけで DB ファイルが作られる
 RUN bin/console doctrine:schema:create \
