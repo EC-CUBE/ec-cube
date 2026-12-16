@@ -47,9 +47,15 @@ file that was distributed with this source code.
             editor.resize();
         }).observe(document.getElementById('editor'));
 
-        $('#content_block_form').on('submit', function(elem) {
-            $('#block_block_html').val(editor.getValue());
-        });
+        var blockForm = document.getElementById('content_block_form');
+        if (blockForm) {
+            blockForm.addEventListener('submit', function() {
+                var hidden = document.getElementById('block_block_html');
+                if (hidden) {
+                    hidden.value = editor.getValue();
+                }
+            });
+        }
     </script>
 {% endblock %}
 

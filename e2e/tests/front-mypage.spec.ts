@@ -282,6 +282,28 @@ test.describe('Front Mypage (EF05)', () => {
     await expect(totalBox).toContainText('合計');
   });
 
+  test('EF0503-UC01-T05 Mypage ご注文履歴詳細 メール本文の開閉', async ({ page }) => {
+    await loginAsTestCustomer(page);
+    await createOrder(page);
+
+    // 注文完了メールが配信履歴に残る
+    const orderNo = await getLatestOrderNo(page);
+    await page.goto(`/mypage/history/${orderNo}`);
+    await page.waitForLoadState('load');
+
+    const mail = page.locator('.ec-orderMail').first();
+    const body = mail.locator('.ec-orderMail__body');
+    await expect(body).toBeHidden();
+
+    // 件名で本文が開き, 「閉じる」で閉じ, 件名でもう一度開く
+    await mail.locator('.ec-orderMail__link a').click();
+    await expect(body).toBeVisible();
+    await mail.locator('.ec-orderMail__close a').click();
+    await expect(body).toBeHidden();
+    await mail.locator('.ec-orderMail__link a').click();
+    await expect(body).toBeVisible();
+  });
+
   test('EF0503-UC01-T03 Mypage ご注文履歴詳細 お問い合わせ番号表示', async ({ page }) => {
     const trackingNumber = '1234567890123';
 

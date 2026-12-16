@@ -104,17 +104,56 @@ test.describe('Front Product (EF02)', () => {
     await page.goto('/products/detail/1');
     await page.waitForLoadState('load');
 
-    // メイン画像の slick が初期化され、init イベントで商品情報欄が表示される
     const visual = page.locator('.item_visual');
-    await expect(visual).toHaveClass(/slick-initialized/);
+    const slides = visual.locator('.slide-item');
     await expect(page.locator('.ec-grid2__cell').first()).toBeVisible();
-    await expect(visual.locator('.slick-current')).toHaveAttribute('data-slick-index', '0');
+    await expect(slides.nth(0)).toBeVisible();
 
-    // 2 枚目のサムネイルをクリックすると slickGoTo でメイン画像が 2 枚目になる
+    // 2 枚目のサムネイルをクリックするとメイン画像が 2 枚目になる
     const thumbs = page.locator('.item_nav .slideThumb');
     expect(await thumbs.count()).toBeGreaterThan(1);
     await thumbs.nth(1).click();
-    await expect(visual.locator('.slick-current')).toHaveAttribute('data-slick-index', '1');
+    await expect(slides.nth(1)).toBeVisible();
+    await expect(slides.nth(0)).toBeHidden();
+    await expect(thumbs.nth(1)).toHaveAttribute('aria-current', 'true');
+
+    // PC ではドットを出さない (サムネイルで切り替える)
+    await expect(visual.locator('.slick-dots')).toBeHidden();
+  });
+
+  test('EF0202-UC01-T05 商品詳細 SP ではドットとスワイプでメイン画像が切り替わる', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/products/detail/1');
+    await page.waitForLoadState('load');
+
+    const visual = page.locator('.item_visual');
+    const slides = visual.locator('.slide-item');
+    const slideCount = await slides.count();
+    expect(slideCount).toBeGreaterThan(1);
+
+    // 画像枚数分のドットが表示され, ドットで切り替えられる
+    const dots = visual.locator('.slick-dots li');
+    await expect(dots).toHaveCount(slideCount);
+    await expect(dots.first()).toBeVisible();
+    await dots.nth(1).locator('button').click();
+    await expect(slides.nth(1)).toBeVisible();
+    await expect(dots.nth(1)).toHaveClass(/slick-active/);
+
+    // 左へのスワイプで次, 右へのスワイプで前のスライドへ切り替わる
+    const box = (await visual.boundingBox())!;
+    const y = box.y + box.height / 2;
+    const swipe = async (fromX: number, toX: number) => {
+      await visual.dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true, clientX: fromX, clientY: y });
+      await visual.dispatchEvent('pointerup', { pointerType: 'touch', isPrimary: true, clientX: toX, clientY: y });
+    };
+    await swipe(box.x + box.width * 0.8, box.x + box.width * 0.2);
+    await expect(slides.nth(2 % slideCount)).toBeVisible();
+    await swipe(box.x + box.width * 0.2, box.x + box.width * 0.8);
+    await expect(slides.nth(1)).toBeVisible();
+
+    // 幅の 1/5 以下の移動では切り替わらない
+    await swipe(box.x + box.width * 0.5, box.x + box.width * 0.4);
+    await expect(slides.nth(1)).toBeVisible();
   });
 
   test('EF0202-UC02-T04 商品詳細(規格あり) カートに追加', async ({ page }) => {
