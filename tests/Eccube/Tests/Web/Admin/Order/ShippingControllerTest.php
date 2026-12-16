@@ -15,6 +15,7 @@ declare(strict_types=1);
 
 namespace Eccube\Tests\Web\Admin\Order;
 
+use Eccube\Entity\AuthorityRole;
 use Eccube\Entity\Master\OrderItemType;
 use Eccube\Entity\Order;
 use Eccube\Entity\ProductClass;
@@ -23,6 +24,7 @@ use Eccube\Repository\ShippingRepository;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\MailerAssertionsTrait;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Mime\Email;
 
 final class ShippingControllerTest extends AbstractEditControllerTestCase
@@ -353,5 +355,47 @@ final class ShippingControllerTest extends AbstractEditControllerTestCase
         $Order = $this->entityManager->find(Order::class, $Order->getId());
         $this->assertSame('100.00', $Order->getProductOrderItems()[0]->getTax());
         $this->assertSame('200.00', $Order->getProductOrderItems()[1]->getTax());
+    }
+
+    /**
+     * 権限管理で受注管理（/order）を拒否したメンバーは、出荷の編集・更新も 403 になること。
+     *
+     * 出荷のルートが /shipping 配下にあった頃は、/order を拒否しても前方一致に掛からず、
+     * 出荷の編集画面を開いて保存できていた。
+     */
+    public function testShippingRoutesAreDeniedWhenOrderUrlIsDenied(): void
+    {
+        $Order = $this->createOrder($this->createCustomer());
+        $Shipping = $Order->getShippings()->first();
+
+        $Member = $this->createMember();
+        $AuthorityRole = new AuthorityRole();
+        $AuthorityRole
+            ->setDenyUrl('/order')
+            ->setAuthority($Member->getAuthority())
+            ->setCreator($Member)
+            ->setCreateDate(new \DateTime())
+            ->setUpdateDate(new \DateTime());
+        $this->entityManager->persist($AuthorityRole);
+        $this->entityManager->flush();
+
+        $this->loginTo($Member);
+
+        $requests = [
+            [Request::METHOD_GET, 'admin_shipping_edit', $Order->getId()],
+            [Request::METHOD_POST, 'admin_shipping_edit', $Order->getId()],
+            [Request::METHOD_GET, 'admin_shipping_preview_notify_mail', $Shipping->getId()],
+            [Request::METHOD_PUT, 'admin_shipping_notify_mail', $Shipping->getId()],
+            [Request::METHOD_PUT, 'admin_shipping_update_order_status', $Shipping->getId()],
+            [Request::METHOD_PUT, 'admin_shipping_update_tracking_number', $Shipping->getId()],
+        ];
+        foreach ($requests as [$method, $route, $id]) {
+            $this->client->request($method, $this->generateUrl($route, ['id' => $id]));
+            $this->assertSame(
+                Response::HTTP_FORBIDDEN,
+                $this->client->getResponse()->getStatusCode(),
+                $method.' '.$route.' は /order の拒否設定で 403 になるべき'
+            );
+        }
     }
 }

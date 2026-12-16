@@ -398,7 +398,7 @@ class OrderController extends AbstractController
     /**
      * Update to order status
      */
-    #[Route(path: '/%eccube_admin_route%/shipping/{id}/order_status', name: 'admin_shipping_update_order_status', requirements: ['id' => '\d+'], methods: ['PUT'])]
+    #[Route(path: '/%eccube_admin_route%/order/shipping/{id}/order_status', name: 'admin_shipping_update_order_status', requirements: ['id' => '\d+'], methods: ['PUT'])]
     public function updateOrderStatus(Request $request, Shipping $Shipping): JsonResponse
     {
         if (!($request->isXmlHttpRequest() && $this->isTokenValid())) {
@@ -491,7 +491,7 @@ class OrderController extends AbstractController
     /**
      * Update to Tracking number.
      */
-    #[Route(path: '/%eccube_admin_route%/shipping/{id}/tracking_number', name: 'admin_shipping_update_tracking_number', requirements: ['id' => '\d+'], methods: ['PUT'])]
+    #[Route(path: '/%eccube_admin_route%/order/shipping/{id}/tracking_number', name: 'admin_shipping_update_tracking_number', requirements: ['id' => '\d+'], methods: ['PUT'])]
     public function updateTrackingNumber(Request $request, Shipping $shipping): Response
     {
         if (!($request->isXmlHttpRequest() && $this->isTokenValid())) {
