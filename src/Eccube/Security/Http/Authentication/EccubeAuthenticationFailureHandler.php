@@ -47,6 +47,10 @@ class EccubeAuthenticationFailureHandler extends DefaultAuthenticationFailureHan
             if ($basePath && !str_starts_with($path, $basePath)) {
                 $path = $basePath.$path;
             }
+            // "//host" や "/\host" で始まるパスは、ブラウザが別ホストの URL として解釈するため、トップへ戻す
+            if (preg_match('#^[/\\\\]{2}#', $path)) {
+                $path = $basePath.'/';
+            }
             $response->setTargetUrl($path);
         }
 
