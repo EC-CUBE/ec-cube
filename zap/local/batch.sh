@@ -39,24 +39,31 @@ jq -r --arg re "^(${RE})$" --arg db "${ZAP_DB}" \
 echo "$(wc -l < "${QUEUE}") targets, lanes: ${LANES}"
 : > "${SUMMARY}"
 
+# 終了コードは run.sh (check_results.sh の判定) に従う。summary.tsv の結果の列は自動化プランの成否で、
+# Smoke の再生の失敗は含まないため、終了コードの判定には使わない
 worker() {
-    local lane=$1 target start result
+    local lane=$1 target start result failed=0
     while true; do
         target=$(flock "${QUEUE}.lock" sh -c "head -1 '${QUEUE}'; sed -i 1d '${QUEUE}'")
         [[ -z ${target} ]] && break
         start=$(date +%s)
-        result=$(LANE=${lane} "${ZAP_LOCAL}/run.sh" -p "${POLICY}" "${target}" 2> /dev/null | grep '^RESULT' | cut -f2-)
+        # pipefail により、run.sh が非ゼロ、または RESULT の行が無ければ失敗になる
+        result=$(LANE=${lane} "${ZAP_LOCAL}/run.sh" -p "${POLICY}" "${target}" 2> /dev/null | grep '^RESULT' | cut -f2-) || failed=1
         [[ -z ${result} ]] && result=$(printf '%s\t%s\t実行できませんでした' "${target}" "${POLICY}")
         printf '%s\tlane%s\t%ss\n' "${result}" "${lane}" $(( $(date +%s) - start )) | tee -a "${SUMMARY}"
     done
+    return "${failed}"
 }
 
+pids=()
 for lane in ${LANES}; do
     worker "${lane}" &
+    pids+=("$!")
 done
-wait
+failed=0
+for pid in "${pids[@]}"; do
+    wait "${pid}" || failed=1
+done
 rm -f "${QUEUE}" "${QUEUE}.lock"
 echo "summary: ${SUMMARY}"
-
-# 失敗した (実行できなかったものを含む) ターゲットが 1 つでもあれば、非ゼロで終わる
-! awk -F'\t' '$3 != "成功"' "${SUMMARY}" | grep -q .
+exit "${failed}"
