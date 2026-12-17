@@ -143,6 +143,43 @@ final class StockReduceProcessorTest extends EccubeTestCase
     }
 
     /**
+     * 読み込んだ後に在庫が変わっていた場合は, ロックした行を読み直した値から計算する.
+     *
+     * 既存の正常系は Generator がロック済みの目印 (setProductClassId()) を付けるため, ロックと読み直しを通らない.
+     * このテストが守るのは, 行を読み直すこと (Query::HINT_REFRESH) まで.
+     * 別の接続で確定した減算を MySQL の REPEATABLE READ で上書きする経路は, DAMA DoctrineTestBundle で
+     * 1 つの接続のトランザクションに包まれるため再現できない (同じ接続の更新は修正前の refresh() でも見える).
+     */
+    #[DataProvider(methodName: 'provideProcessWithExpectedStock')]
+    public function testUsesLockedReadWhenStockChanged(string $method, string $expected): void
+    {
+        $Order = $this->createOrderAndReload('10', '3');
+        $ProductStock = $Order->getProductOrderItems()[0]->getProductClass()->getProductStock();
+        $this->assertInstanceOf(ProductStock::class, $ProductStock);
+        $this->assertSame('10', $ProductStock->getStock());
+        // 購入処理が在庫を読み込んだ後に, 別の処理が在庫を 10 → 8 に変えた状態を再現する
+        $this->entityManager->getConnection()->executeStatement('UPDATE dtb_product_stock SET stock = 8 WHERE id = ?', [$ProductStock->getId()]);
+
+        // 購入処理と同じく, ロックはトランザクションの中で取る
+        $this->entityManager->beginTransaction();
+        try {
+            $this->processor->{$method}($Order, new PurchaseContext());
+            $this->assertSame($expected, $ProductStock->getStock());
+        } finally {
+            $this->entityManager->rollback();
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function provideProcessWithExpectedStock(): iterable
+    {
+        yield 'prepare' => ['prepare', '5'];
+        yield 'rollback' => ['rollback', '11'];
+    }
+
+    /**
      * @return iterable<string, array{string}>
      */
     public static function provideProcess(): iterable
