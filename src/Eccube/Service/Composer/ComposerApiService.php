@@ -21,11 +21,14 @@ use Eccube\Common\EccubeConfig;
 use Eccube\Entity\BaseInfo;
 use Eccube\Exception\PluginException;
 use Eccube\Repository\BaseInfoRepository;
+use Eccube\Repository\PluginRepository;
 use Eccube\Service\PluginContext;
+use Eccube\Service\PluginService;
 use Eccube\Service\SchemaService;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
 
 /**
  * Class ComposerApiService
@@ -36,8 +39,18 @@ class ComposerApiService implements ComposerServiceInterface
 
     private ?string $workingDir = null;
 
-    public function __construct(protected EccubeConfig $eccubeConfig, private readonly BaseInfoRepository $baseInfoRepository, private readonly SchemaService $schemaService, private readonly PluginContext $pluginContext)
-    {
+    /**
+     * @param \Closure(): PluginService $pluginServiceClosure PluginService が ComposerServiceInterface に依存しているため遅延取得する
+     */
+    public function __construct(
+        protected EccubeConfig $eccubeConfig,
+        private readonly BaseInfoRepository $baseInfoRepository,
+        private readonly SchemaService $schemaService,
+        private readonly PluginContext $pluginContext,
+        private readonly PluginRepository $pluginRepository,
+        #[AutowireServiceClosure(PluginService::class)]
+        private readonly \Closure $pluginServiceClosure,
+    ) {
     }
 
     /**
@@ -112,6 +125,7 @@ class ComposerApiService implements ComposerServiceInterface
     public function execRemove($packageName, $output = null): string
     {
         $this->dropTableToExtra($packageName);
+        $this->uninstallPlugins($packageName);
 
         $packageName = explode(' ', trim($packageName));
 
@@ -437,6 +451,44 @@ class ComposerApiService implements ComposerServiceInterface
             foreach ($this->pluginContext->getExtraEntityNamespaces() as $namespace) {
                 $this->schemaService->dropTable($namespace);
             }
+        }
+    }
+
+    /**
+     * composer remove を実行する前に, プラグインのアンインストール処理を済ませる.
+     *
+     * composer はパッケージのディレクトリを非同期の rm -rf で削除し, 同じバッチの削除がすべて始まってから完了を待つ.
+     * ec-cube/plugin-installer の uninstall フックでアンインストール処理を行うと, 依存パッケージ (先に削除が始まる) の
+     * ファイルを Doctrine のメタデータ読み込みで include する処理と rm -rf が競合し, 削除がときどき失敗する.
+     * ここでアンインストールを済ませておけば, フックは登録の外れたプラグインを見つけられず何もしない.
+     *
+     * 有効なプラグインや, 有効なプラグインから依存されているプラグインは対象外とし, フック側のエラーに任せる.
+     */
+    private function uninstallPlugins(string $packageNames): void
+    {
+        foreach (explode(' ', trim($packageNames)) as $packageName) {
+            // "foo/bar:1.0.0" 形式のバージョン指定を外す
+            [$name] = explode(':', $packageName);
+            [$vendor, $code] = explode('/', $name) + [null, null];
+            if ($vendor !== 'ec-cube' || $code === null) {
+                continue;
+            }
+            $Plugin = null;
+            foreach ($this->pluginRepository->findAll() as $p) {
+                // 大文字小文字を区別するファイルシステムを考慮して, dropTableToExtra() と同じく小文字で比較する
+                if (strtolower($p->getCode()) === strtolower($code)) {
+                    $Plugin = $p;
+                    break;
+                }
+            }
+            if ($Plugin === null || $Plugin->isEnabled()) {
+                continue;
+            }
+            $pluginService = ($this->pluginServiceClosure)();
+            if ($pluginService->findDependentPlugin($Plugin->getCode(), true) !== []) {
+                continue;
+            }
+            $pluginService->uninstall($Plugin);
         }
     }
 }
