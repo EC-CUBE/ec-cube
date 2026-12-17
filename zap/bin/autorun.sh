@@ -95,12 +95,18 @@ docker compose logs --since "${SINCE}" --no-log-prefix ec-cube > "${OUT}/access.
 if zap/bin/attack_counts.sh "zap/scripts/${SCENARIO}.zst" "${OUT}/access.log" > "${OUT}/attacks.tsv" \
     && [[ ${POLICY} == Sequence ]]; then
     # パラメータがあるのに正常な応答 (2xx/3xx) が再生の分程度しか無いリクエストは、攻撃が画面の処理まで届いていない。
-    # 3xx の大半がログイン画面・購入エラー画面・2 段階認証の画面へ戻されているものも同じ (ログインのリクエスト自身は除く)
+    # 3xx の大半がログイン画面・購入エラー画面・2 段階認証の画面へ戻されているものも同じ (ログインのリクエスト自身は除く)。
+    # 戻される画面の件数は、attacks.tsv の行き先 (多い順に 3 件) から数える
     awk -F'\t' -v target="${TARGET}" -v gha="${GITHUB_ACTIONS:-}" '
         $5 == "あり" {
             split($6, r, "/")
-            split($7, top, ", "); dest = top[1]; n = dest; sub(/ [0-9]+$/, "", dest); sub(/^.* /, "", n)
-            dead = $3 !~ /\/login$/ && dest ~ /(\/login|\/shopping\/error|\/two_factor_auth\/)/ && $1 >= 20 && n + 0 >= $1 * 0.9
+            # 行き先 (多い順に 3 件) のうち、戻される画面へのものを合計する
+            n = 0; k = split($7, top, ", ")
+            for (i = 1; i <= k; i++) {
+                dest = top[i]; c = dest; sub(/ [0-9]+$/, "", dest); sub(/^.* /, "", c)
+                if (dest ~ /(\/login|\/shopping\/error|\/two_factor_auth\/)/) n += c
+            }
+            dead = $3 !~ /\/login$/ && $1 >= 20 && n >= $1 * 0.9
             if (r[1] + r[2] <= 3 || dead) {
                 msg = sprintf("%s: 攻撃が届いていない可能性 %s %s (ステップ %s、%d 件、応答 2xx/3xx/4xx/5xx = %s%s)",
                     target, $2, $3, $4, $1, $6, dead ? "、3xx の行き先 " $7 : "")
