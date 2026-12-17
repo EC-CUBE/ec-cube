@@ -323,7 +323,7 @@ ZAP_DB=mysql ZAP_OUT=zap/local/out/mysql zap/local/batch.sh -l "1 2"
   一覧には照合では見分けられないものも残ります。`mode` の値がどの case にも当たらないとき入力画面を返すだけの分岐
   (会員登録・お問い合わせの「戻る」、受注の再計算など) は `mode` への攻撃で通っています。`disabled` の項目や、
   JavaScript で送信先を切り替えるフォーム (会員一覧の削除、ファイル管理) も送らなくて構いません。
-  `batch.sh` の一覧は `zap/local/out/<policy>/summary.tsv` です。
+  `batch.sh` の一覧は `zap/local/out/<policy>/summary.tsv` です。失敗したターゲット (実行できなかったものを含む) が 1 つでもあれば、`batch.sh` は非ゼロで終わります。
   条件を変えて同じターゲットを実行するときは、`ZAP_OUT=<出力先>` で結果の上書きを避けられます。
 - `run.sh` はターゲットごとに DB を準備直後の状態 (`eccubedb_clean`) へ戻します。前のターゲットが作ったデータの影響を受けません。
 - レーンの操作は `LANE=<n> zap/local/compose.sh <サブコマンド>` で行えます (例: `logs ec-cube`)。

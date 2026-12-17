@@ -57,3 +57,6 @@ done
 wait
 rm -f "${QUEUE}" "${QUEUE}.lock"
 echo "summary: ${SUMMARY}"
+
+# 失敗した (実行できなかったものを含む) ターゲットが 1 つでもあれば、非ゼロで終わる
+! awk -F'\t' '$3 != "成功"' "${SUMMARY}" | grep -q .

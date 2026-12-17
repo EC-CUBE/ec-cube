@@ -19,8 +19,6 @@
 
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
-
 ALL=
 while getopts a OPT; do
     case $OPT in
@@ -31,7 +29,10 @@ done
 shift $((OPTIND - 1))
 
 ROUTES=${1:?usage: coverage.sh [-a] <routes.json>}
-[[ ${ROUTES} == - ]] && ROUTES=/dev/stdin
+# 相対パスは、zap/ へ移る前に実行したディレクトリを起点に解決する
+if [[ ${ROUTES} == - ]]; then ROUTES=/dev/stdin; else ROUTES=$(realpath "${ROUTES}"); fi
+
+cd "$(dirname "$0")/.."
 
 requests=$(jq -c '
     .statements[]? | select(.elementType == "ZestRequest")
