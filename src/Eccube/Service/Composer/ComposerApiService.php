@@ -125,7 +125,7 @@ class ComposerApiService implements ComposerServiceInterface
     public function execRemove($packageName, $output = null): string
     {
         $this->dropTableToExtra($packageName);
-        $this->uninstallPlugins($packageName);
+        [$uninstalledCodes, $uninstallLog] = $this->uninstallPlugins($packageName, $output);
 
         $packageName = explode(' ', trim($packageName));
 
@@ -133,7 +133,7 @@ class ComposerApiService implements ComposerServiceInterface
         $this->execConfig('allow-plugins.symfony/flex', ['false']);
 
         try {
-            return $this->runCommand([
+            $log = $this->runCommand([
                 'command' => 'remove',
                 'packages' => $packageName,
                 '--ignore-platform-reqs' => true,
@@ -145,6 +145,13 @@ class ComposerApiService implements ComposerServiceInterface
         } finally {
             $this->execConfig('allow-plugins.symfony/flex', ['true']);
         }
+
+        // プラグインのディレクトリは composer が削除する. アセットだけはここで削除する
+        foreach ($uninstalledCodes as $code) {
+            ($this->pluginServiceClosure)()->removeAssets($code);
+        }
+
+        return $uninstallLog.$log;
     }
 
     /**
@@ -462,33 +469,54 @@ class ComposerApiService implements ComposerServiceInterface
      * ファイルを Doctrine のメタデータ読み込みで include する処理と rm -rf が競合し, 削除がときどき失敗する.
      * ここでアンインストールを済ませておけば, フックは登録の外れたプラグインを見つけられず何もしない.
      *
+     * プラグインのファイルは残す. composer はインストール先のディレクトリが無いパッケージを未インストールとみなし,
+     * 削除の処理を行わないため.
+     *
      * 有効なプラグインや, 有効なプラグインから依存されているプラグインは対象外とし, フック側のエラーに任せる.
+     *
+     * @return array{0: list<string>, 1: string} アンインストールしたプラグインコードと, その間の出力.
+     *                                           $output を渡した場合, 出力は $output へ書き込み, 空文字を返す
      */
-    private function uninstallPlugins(string $packageNames): void
+    private function uninstallPlugins(string $packageNames, ?OutputInterface $output): array
     {
-        foreach (explode(' ', trim($packageNames)) as $packageName) {
-            // "foo/bar:1.0.0" 形式のバージョン指定を外す
-            [$name] = explode(':', $packageName);
-            [$vendor, $code] = explode('/', $name) + [null, null];
-            if ($vendor !== 'ec-cube' || $code === null) {
-                continue;
-            }
-            $Plugin = null;
-            foreach ($this->pluginRepository->findAll() as $p) {
-                // 大文字小文字を区別するファイルシステムを考慮して, dropTableToExtra() と同じく小文字で比較する
-                if (strtolower($p->getCode()) === strtolower($code)) {
-                    $Plugin = $p;
-                    break;
+        $uninstalledCodes = [];
+        // PluginManager が echo した内容をレスポンスへ混ぜないよう, runCommand() と同じくバッファに受ける
+        ob_start();
+        try {
+            foreach (explode(' ', trim($packageNames)) as $packageName) {
+                // "foo/bar:1.0.0" 形式のバージョン指定を外す
+                [$name] = explode(':', $packageName);
+                [$vendor, $code] = explode('/', $name) + [null, null];
+                if ($vendor !== 'ec-cube' || $code === null) {
+                    continue;
                 }
+                $Plugin = null;
+                foreach ($this->pluginRepository->findAll() as $p) {
+                    // 大文字小文字を区別するファイルシステムを考慮して, dropTableToExtra() と同じく小文字で比較する
+                    if (strtolower($p->getCode()) === strtolower($code)) {
+                        $Plugin = $p;
+                        break;
+                    }
+                }
+                if ($Plugin === null || $Plugin->isEnabled()) {
+                    continue;
+                }
+                $pluginService = ($this->pluginServiceClosure)();
+                if ($pluginService->findDependentPlugin($Plugin->getCode(), true) !== []) {
+                    continue;
+                }
+                $pluginService->uninstall($Plugin, false);
+                $uninstalledCodes[] = $Plugin->getCode();
             }
-            if ($Plugin === null || $Plugin->isEnabled()) {
-                continue;
-            }
-            $pluginService = ($this->pluginServiceClosure)();
-            if ($pluginService->findDependentPlugin($Plugin->getCode(), true) !== []) {
-                continue;
-            }
-            $pluginService->uninstall($Plugin);
+        } finally {
+            $log = (string) ob_get_clean();
         }
+
+        if ($output !== null) {
+            $output->write($log);
+            $log = '';
+        }
+
+        return [$uninstalledCodes, $log];
     }
 }
