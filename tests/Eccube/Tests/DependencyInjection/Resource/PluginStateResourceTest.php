@@ -15,13 +15,29 @@ declare(strict_types=1);
 
 namespace Eccube\Tests\DependencyInjection\Resource;
 
-use Eccube\DependencyInjection\EccubeExtension;
+use Eccube\DependencyInjection\PluginDatabaseConnection;
 use Eccube\DependencyInjection\Resource\PluginStateResource;
-use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
-use Symfony\Component\DependencyInjection\ContainerBuilder;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\Filesystem\Filesystem;
 
-final class PluginStateResourceTest extends KernelTestCase
+final class PluginStateResourceTest extends TestCase
 {
+    private ?string $dir = null;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->dir = sys_get_temp_dir().'/eccube_plugin_state_'.bin2hex(random_bytes(6));
+        (new Filesystem())->mkdir($this->dir);
+    }
+
+    protected function tearDown(): void
+    {
+        (new Filesystem())->remove((string) $this->dir);
+
+        parent::tearDown();
+    }
+
     public function testToStateReturnsCodeToEnabledMapSortedByCode(): void
     {
         $state = PluginStateResource::toState([
@@ -41,40 +57,47 @@ final class PluginStateResourceTest extends KernelTestCase
 
     public function testIsFreshReturnsFalseWhenPluginStateChanged(): void
     {
-        $current = PluginStateResource::currentState();
-        if (null === $current) {
-            $this->markTestSkipped('dtb_plugin を読めない環境のためスキップする');
-        }
+        $path = $this->createDatabase();
+        $connection = new PluginDatabaseConnection(['driver' => 'pdo_sqlite', 'path' => $path]);
+        $resource = new PluginStateResource(['Sample' => false], $connection);
 
-        // 現在の状態と同じなら新鮮
-        $this->assertTrue((new PluginStateResource($current))->isFresh(time()));
+        $this->assertTrue($resource->isFresh(time()), '同じ状態なら新鮮');
 
-        // 実在しないプラグインが有効だったことにすると, 状態が変わったとみなされる
-        $this->assertFalse((new PluginStateResource($current + ['NotInstalled' => true]))->isFresh(time()));
+        (new \PDO('sqlite:'.$path))->exec("update dtb_plugin set enabled = 1 where code = 'Sample'");
+        $this->assertFalse($resource->isFresh(time()), '有効・無効が変わったら作り直す');
     }
 
-    public function testConfigurePluginsRegistersResourceSoContainerTracksPluginState(): void
+    /**
+     * 接続できない・dtb_plugin が無い場合は判定できない. 作り直しても同じ状態にしかならないため, 古いとは扱わない.
+     */
+    public function testIsFreshWhenStateCannotBeRead(): void
     {
-        if (null === PluginStateResource::currentState()) {
-            $this->markTestSkipped('dtb_plugin を読めない環境のためスキップする');
-        }
+        $unreachable = new PluginDatabaseConnection(['driver' => 'pdo_sqlite', 'path' => $this->dir.'/missing/dir/eccube.db']);
+        $this->assertTrue((new PluginStateResource(['Sample' => true], $unreachable))->isFresh(time()));
 
-        $container = new ContainerBuilder();
-        $container->setParameter('kernel.project_dir', static::getContainer()->getParameter('kernel.project_dir'));
+        $path = $this->dir.'/empty.db';
+        (new \PDO('sqlite:'.$path))->exec('create table dummy (id integer)');
+        $empty = new PluginDatabaseConnection(['driver' => 'pdo_sqlite', 'path' => $path]);
+        $this->assertTrue((new PluginStateResource(['Sample' => true], $empty))->isFresh(time()));
+    }
 
-        // prepend() は他にも多くの設定を読むため, 対象のメソッドだけを直接呼ぶ
-        $extension = new EccubeExtension();
-        $configurePlugins = new \ReflectionMethod($extension, 'configurePlugins');
-        $configurePlugins->invoke($extension, $container);
+    /**
+     * 接続の作り方を持たない (以前の版で書き出された) リソースは, 一度作り直す.
+     */
+    public function testIsNotFreshWithoutConnection(): void
+    {
+        $resource = (new \ReflectionClass(PluginStateResource::class))->newInstanceWithoutConstructor();
 
-        $resources = array_filter(
-            $container->getResources(),
-            static fn ($resource): bool => $resource instanceof PluginStateResource
-        );
+        $this->assertFalse($resource->isFresh(time()));
+    }
 
-        $this->assertNotEmpty(
-            $resources,
-            'dtb_plugin の変化でコンテナが作り直されるよう, PluginStateResource が登録されている必要がある'
-        );
+    private function createDatabase(): string
+    {
+        $path = $this->dir.'/eccube.db';
+        $pdo = new \PDO('sqlite:'.$path);
+        $pdo->exec('create table dtb_plugin (id integer primary key, code varchar(255), enabled boolean)');
+        $pdo->exec("insert into dtb_plugin (code, enabled) values ('Sample', 0)");
+
+        return $path;
     }
 }

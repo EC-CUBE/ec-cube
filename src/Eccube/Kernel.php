@@ -199,6 +199,17 @@ class Kernel extends BaseKernel
         $Logger = $container->get('eccube.logger');
         if ($Logger instanceof Logger) {
             LoggerFacade::init($container, $Logger);
+
+            // 有効なプラグインはコンパイル時に dtb_plugin から決まる. 判定できずに全プラグイン無効として
+            // コンパイルされたコンテナは作り直すまでそのままのため, 気付けるよう起動のたびにログへ出す.
+            // prod のログは fingers_crossed (action_level: error) で, warning はリクエスト中に error が
+            // 起きない限り書き出されないため error で出す.
+            $pluginResolutionError = $container->hasParameter(EccubeExtension::PLUGIN_RESOLUTION_ERROR_PARAMETER)
+                ? $container->getParameter(EccubeExtension::PLUGIN_RESOLUTION_ERROR_PARAMETER)
+                : null;
+            if (is_string($pluginResolutionError)) {
+                $Logger->error($pluginResolutionError);
+            }
         }
         $Translator = $container->get('translator');
         if ($Translator instanceof TranslatorInterface) {
