@@ -68,7 +68,7 @@ description: EC-CUBE 4.4 で Web サーバーと CLI の書き込み権限を分
 | 判定 | 意味 | 対処 |
 |---|---|---|
 | NG `Web サーバーから書き込み可能です (想定: 読み取りのみ)` | レーン S を Web サーバーが書ける | 所有者を CLI ユーザーへ変え、group / other の `w` を落とす |
-| NG `任意のローカルユーザーから書き込めます` | レーン S が world-writable。Web サーバーの uid が不明でも NG | `ECCUBE_UMASK` を空にし、`chmod o-w` |
+| NG `任意のローカルユーザーから書き込めます (想定: 読み取りのみ)` | レーン S が world-writable。Web サーバーの uid が不明でも NG | `ECCUBE_UMASK` を空にし、`chmod o-w` |
 | NG `Web サーバーから書き込めません` | レーン W を Web サーバーが書けない | 所有者を Web サーバーのユーザーへ |
 | NG `Web サーバーから読み取れません` | レーン S を Web サーバーが読めない（`ECCUBE_KEYSTORE_STRICT_PERMISSIONS=1` 等で絞りすぎ） | 読み取り（ディレクトリは `x` も）を Web サーバーへ許可する |
 | NG `Web サーバーから到達できません` | 祖先ディレクトリに `x` が無い（`/home/{user}` が `0700` 等）。ヒントに塞いでいる祖先のパスと権限が出る | 祖先へ `x` を付与するか所有者を変える |

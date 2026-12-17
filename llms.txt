@@ -217,15 +217,7 @@ deploy user cannot `chgrp`) and `ECCUBE_PERMISSION_LANES=1` (switch for the Dock
 entrypoint). `docker-compose.permission-lanes.yml` reproduces the separated setup locally
 (`--build` is required, and a PostgreSQL or MySQL service must be added).
 
-CI starts the separated setup and verifies it
-(`.github/workflows/permission-lanes-test.yml`): the lane boundaries, the
-`eccube:doctor:permissions` verdict, the read-only responses, and installing a plugin from the
-CLI. Behaviour that only shows up when the web server and the CLI have different uids and the
-app runs behind Apache (mod_php) — an environment variable missing from `PassEnv` reaching the
-CLI but not the web server, for instance — cannot be caught by unit tests. That setup pins
-`APP_ENV=prod`, whose session cookie uses `SameSite=None`, so the admin is unreachable over
-plain HTTP; the job talks to the self-signed HTTPS port (`4430`) instead. The operational
-guide (production permissions, deployment, upgrading from 4.3) is at
+The operational guide (production permissions, deployment, upgrading from 4.3) is at
 https://doc4.ec-cube.net/quickstart/permission .
 
 ### Content Management

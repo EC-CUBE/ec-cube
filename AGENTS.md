@@ -131,7 +131,8 @@ docker compose exec -u eccube ec-cube bin/console eccube:doctor:permissions
 Web サーバーと CLI が別 uid で、かつ Apache（mod_php）経由で動く構成でしか再現しない挙動
 （例: `PassEnv` に載っていない環境変数が Web 側にだけ届かない）は単体テストでは検出できないため。
 Playwright は `permission-lanes-tests` project で `e2e/tests/permission-lanes.spec.ts` だけを実行する。
-分離モードは `APP_ENV=prod` 固定で、prod のセッション cookie は `SameSite=None` のため
+分離モードは `APP_ENV=prod` 固定（dev はリクエスト処理中にコンテナを再生成するため 500 になる）で、
+prod のセッション cookie は `SameSite=None` のため
 **HTTP では管理画面にログインできない**。CI は `4430` の HTTPS（自己署名）を使う。
 
 レーン W（`var/runtime`、`var/sessions`、`var/log`、`html/upload/**`）は `www-data` 所有とし、
@@ -146,8 +147,7 @@ docker compose exec -u eccube   ec-cube bin/console eccube:cache:build        # 
 docker compose exec -u www-data ec-cube bin/console cache:pool:clear --all    # レーン W を触る操作
 ```
 
-- 分離した構成は `APP_ENV=prod` 固定（dev はリクエスト処理中にコンテナを再生成するため 500 になる）。
-  アクセスを受ける前に `eccube:cache:build` と `eccube:keystore:generate` を実行しておく。
+- アクセスを受ける前に `eccube:cache:build` も実行しておく（Web サーバーは `var/build` へ書けない）。
 - `cache:clear --no-warmup` は使わない（コンパイル済みコンテナが再生成されず Web サーバーが 500 になる）。
   `eccube:plugin:*` の後は `eccube:cache:build` を別途実行する。
 - 分離すると、レーン S へ書き込む管理画面の機能（プラグイン導入・有効化・無効化・アップデート・削除、
@@ -168,8 +168,6 @@ docker compose exec -u www-data ec-cube bin/console cache:pool:clear --all    # 
   `docker volume rm "$(docker compose ... config --format json | jq -r '.volumes.var.name')"` で `var` だけを削除する。
   既定モードの SQLite（`var/eccube.db`）は `var` ボリュームにあるためこの手順で消える（分離モードは SQLite を使わない）。
   残したいときは削除の前に退避する。
-- この構成は CI でも起動して検証する（`.github/workflows/permission-lanes-test.yml`。Playwright は
-  `permission-lanes-tests` project で `e2e/tests/permission-lanes.spec.ts` だけを実行し、HTTPS `4430` を使う）。
 
 分離した構成でレーン S を書き換える導線は下記の CLI。`apply` / `put` は upsert で冪等。`--dry-run` / `--format=json` に対応し、
 `--body=-` で標準入力から本文を読み込む。`eccube:plugin:*` はどちらのオプションも持たない。
