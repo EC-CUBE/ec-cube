@@ -6,7 +6,7 @@ EC-CUBE へのコントリビュートを歓迎します。Pull Request を円�
 ## 開発環境
 
 - 公式ドキュメント: https://doc4.ec-cube.net/
-- Docker（推奨）または Composer でセットアップできます。詳細な開発コマンド（インストール・テスト・静的解析・コードスタイル・アセットビルド・キャッシュ/DB）は、リポジトリ直下の **`AGENTS.md`「開発コマンド」** に集約しています。
+- Docker（推奨）または Composer でセットアップできます。主な開発コマンド（テスト・静的解析・コードスタイル・Rector・アセットビルド・キャッシュ/DB）はリポジトリ直下の **`AGENTS.md`「開発コマンド」** に、Composer でのインストール手順は [README.md](../README.md) にあります。
 
 ## ブランチ運用
 
@@ -15,10 +15,10 @@ EC-CUBE へのコントリビュートを歓迎します。Pull Request を円�
 
 ## コーディング規約
 
-- **PSR-12**（PHP-CS-Fixer で強制）。**新規 PHP ファイルには EC-CUBE ライセンスヘッダが必須**です（欠落は CI で落ちます）。
+- **PHP-CS-Fixer の `@Symfony` ルール**（`.php-cs-fixer.dist.php`）。**新規 PHP ファイルには EC-CUBE ライセンスヘッダが必須**です（欠落は CI で落ちます）。
 - 引数・戻り値に**型宣言**を付ける（PHPStan level 6 を通す）。
 - エンティティは **PHP8 属性 `#[ORM\...]`**、ルーティングは **`#[Route]` 属性**。
-- レイヤ別の詳細規約は `AGENTS.md` と `.claude/skills/` を参照してください。
+- レイヤ別の詳細規約は `.claude/skills/` を参照してください（Skill の一覧は `AGENTS.md`）。
 
 ## Pull Request を出す前に（CI と同じチェックをローカルで）
 
