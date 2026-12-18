@@ -144,13 +144,15 @@ class UcpProfileBuilder
             self::CATALOG_SEARCH_CAPABILITY => [
                 [
                     'version' => self::UCP_VERSION,
-                    'schema' => 'https://ucp.dev/schemas/shopping/catalog_search.json',
+                    'spec' => self::specUrl('catalog/search'),
+                    'schema' => self::schemaUrl('catalog_search'),
                 ],
             ],
             self::CATALOG_LOOKUP_CAPABILITY => [
                 [
                     'version' => self::UCP_VERSION,
-                    'schema' => 'https://ucp.dev/schemas/shopping/catalog_lookup.json',
+                    'spec' => self::specUrl('catalog/lookup'),
+                    'schema' => self::schemaUrl('catalog_lookup'),
                 ],
             ],
         ];
@@ -161,12 +163,31 @@ class UcpProfileBuilder
             $capabilities[self::CHECKOUT_CAPABILITY] = [
                 [
                     'version' => self::UCP_VERSION,
-                    'schema' => 'https://ucp.dev/schemas/shopping/checkout.json',
+                    'spec' => self::specUrl('checkout'),
+                    'schema' => self::schemaUrl('checkout'),
                 ],
             ];
         }
 
         return $capabilities;
+    }
+
+    /**
+     * 広告する capability schema の URL. ucp.dev は版を含むパスでのみ配信する (版なしは 404).
+     *
+     * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/docs/specification/catalog/rest.md#L34 (discovery 例: https://ucp.dev/{version}/schemas/shopping/...)
+     */
+    private static function schemaUrl(string $name): string
+    {
+        return 'https://ucp.dev/'.self::UCP_VERSION.'/schemas/shopping/'.$name.'.json';
+    }
+
+    /**
+     * 広告する capability の仕様書 URL (capability エントリの任意項目 spec).
+     */
+    private static function specUrl(string $path): string
+    {
+        return 'https://ucp.dev/'.self::UCP_VERSION.'/specification/'.$path;
     }
 
     /**

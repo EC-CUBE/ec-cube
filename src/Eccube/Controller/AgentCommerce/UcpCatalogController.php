@@ -78,7 +78,7 @@ class UcpCatalogController extends AbstractController
     }
 
     /**
-     * POST /catalog/search — フリーテキスト / フィルタ + ページングで公開商品を返す.
+     * POST {endpoint}/catalog/search — フリーテキスト / フィルタ + ページングで公開商品を返す.
      */
     #[Route(path: '/ucp/catalog/search', name: 'agent_ucp_catalog_search', methods: ['POST'])]
     public function search(Request $request): Response
@@ -118,7 +118,7 @@ class UcpCatalogController extends AbstractController
     }
 
     /**
-     * POST /catalog/lookup — ids[] (product ID / variant ID / SKU) を解決して返す.
+     * POST {endpoint}/catalog/lookup — ids[] (product ID / variant ID / SKU) を解決して返す.
      */
     #[Route(path: '/ucp/catalog/lookup', name: 'agent_ucp_catalog_lookup', methods: ['POST'])]
     public function lookup(Request $request): Response
@@ -168,7 +168,7 @@ class UcpCatalogController extends AbstractController
     }
 
     /**
-     * POST /catalog/product — id (product ID / variant ID) で単一商品を返す.
+     * POST {endpoint}/catalog/product — id (product ID / variant ID) で単一商品を返す.
      *
      * 必須の product が解決できない場合は 404 (Error) を返す。
      */

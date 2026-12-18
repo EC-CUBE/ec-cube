@@ -16,6 +16,7 @@ declare(strict_types=1);
 namespace Eccube\Tests\Web\AgentCommerce;
 
 use Eccube\Repository\BaseInfoRepository;
+use Eccube\Service\AgentCommerce\Discovery\UcpProfileBuilder;
 use Eccube\Tests\Web\AbstractWebTestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -122,8 +123,8 @@ final class UcpDiscoveryControllerTest extends AbstractWebTestCase
         $this->assertArrayHasKey('dev.ucp.shopping.catalog.search', $profile['ucp']['capabilities'], 'When Catalog API is enabled the search capability MUST be declared');
         $this->assertArrayHasKey('dev.ucp.shopping.catalog.lookup', $profile['ucp']['capabilities'], 'When Catalog API is enabled the lookup capability MUST be declared');
 
-        $this->assertArrayHasKey('dev.ucp.shopping', $profile['ucp']['services'], 'The shopping REST service (dev.ucp.shopping) MUST be declared; catalog and checkout paths are relative to its endpoint');
-        $service = $profile['ucp']['services']['dev.ucp.shopping'][0] ?? null;
+        $this->assertArrayHasKey(UcpProfileBuilder::SHOPPING_SERVICE_KEY, $profile['ucp']['services'], 'The shopping REST service (dev.ucp.shopping) MUST be declared; catalog and checkout paths are relative to its endpoint');
+        $service = $profile['ucp']['services'][UcpProfileBuilder::SHOPPING_SERVICE_KEY][0] ?? null;
         $this->assertIsArray($service, 'The shopping service registry value MUST hold at least one entry');
         $this->assertSame('rest', $service['transport'], 'A REST service MUST declare transport "rest"');
         $this->assertArrayHasKey('endpoint', $service, 'A non-embedded service MUST declare an endpoint');
@@ -137,7 +138,7 @@ final class UcpDiscoveryControllerTest extends AbstractWebTestCase
     public function testShoppingServiceEndpointResolvesCatalogAndCheckoutPaths(): void
     {
         $profile = $this->requestProfile();
-        $endpoint = (string) ($profile['ucp']['services']['dev.ucp.shopping'][0]['endpoint'] ?? '');
+        $endpoint = (string) ($profile['ucp']['services'][UcpProfileBuilder::SHOPPING_SERVICE_KEY][0]['endpoint'] ?? '');
 
         $this->assertStringEndsNotWith('/', $endpoint, 'The endpoint is a base URL joined with spec-relative paths; it MUST NOT carry a trailing slash');
         $this->assertSame($this->generateUrl('agent_ucp_catalog_search', [], UrlGeneratorInterface::ABSOLUTE_URL), $endpoint.'/catalog/search', 'endpoint + "/catalog/search" MUST resolve to the catalog search route (catalog/rest.md)');
@@ -151,7 +152,7 @@ final class UcpDiscoveryControllerTest extends AbstractWebTestCase
         $this->setUcpCheckoutEnabled(false);
         $profile = $this->requestProfile();
 
-        $this->assertArrayNotHasKey('dev.ucp.shopping.checkout', $profile['ucp']['capabilities'], 'While ucp_checkout_enabled=false the checkout endpoints answer 404, so the capability MUST NOT be advertised');
+        $this->assertArrayNotHasKey(UcpProfileBuilder::CHECKOUT_CAPABILITY, $profile['ucp']['capabilities'], 'While ucp_checkout_enabled=false the checkout endpoints answer 404, so the capability MUST NOT be advertised');
     }
 
     public function testCheckoutCapabilityIsAdvertisedWhenEnabled(): void
@@ -159,11 +160,12 @@ final class UcpDiscoveryControllerTest extends AbstractWebTestCase
         $this->setUcpCheckoutEnabled(true);
         $profile = $this->requestProfile();
 
-        $this->assertArrayHasKey('dev.ucp.shopping.checkout', $profile['ucp']['capabilities'], 'When ucp_checkout_enabled=true the checkout capability MUST be advertised so platforms can negotiate it');
-        $entries = $profile['ucp']['capabilities']['dev.ucp.shopping.checkout'];
+        $this->assertArrayHasKey(UcpProfileBuilder::CHECKOUT_CAPABILITY, $profile['ucp']['capabilities'], 'When ucp_checkout_enabled=true the checkout capability MUST be advertised so platforms can negotiate it');
+        $entries = $profile['ucp']['capabilities'][UcpProfileBuilder::CHECKOUT_CAPABILITY];
         $this->assertTrue(array_is_list($entries) && $entries !== [], 'The capability registry value MUST be a non-empty array of entries');
         $this->assertSame(self::UCP_VERSION, $entries[0]['version'] ?? null, 'A capability entry MUST carry the entity version (YYYY-MM-DD)');
-        $this->assertSame('https://ucp.dev/schemas/shopping/checkout.json', $entries[0]['schema'] ?? null);
+        $this->assertSame('https://ucp.dev/'.UcpProfileBuilder::UCP_VERSION.'/schemas/shopping/checkout.json', $entries[0]['schema'] ?? null, 'ucp.dev serves schemas only under the versioned path');
+        $this->assertSame('https://ucp.dev/'.UcpProfileBuilder::UCP_VERSION.'/specification/checkout', $entries[0]['spec'] ?? null);
     }
 
     private function setUcpCheckoutEnabled(bool $enabled): void
