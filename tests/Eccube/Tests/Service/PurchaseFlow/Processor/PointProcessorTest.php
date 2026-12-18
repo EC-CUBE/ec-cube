@@ -257,6 +257,82 @@ final class PointProcessorTest extends EccubeTestCase
     }
 
     /**
+     * 1 個あたりのポイントを丸めてから数量を掛ける.
+     *
+     * 数量を掛けてから丸めると, 1 個あたりのポイントに端数が出る場合に結果が変わる.
+     *
+     * @param string $price 商品の値段
+     * @param string $quantity 数量
+     * @param string $addPoint 期待する付与ポイント
+     */
+    #[DataProvider(methodName: 'addPointPerUnitRoundingProvider')]
+    #[Group(name: 'decimal')]
+    public function testAddPointRoundsPerUnit(string $price, string $quantity, string $addPoint): void
+    {
+        $this->BaseInfo->setBasicPointRate('1');
+
+        $Customer = new Customer();
+        $Customer->setPoint('0');
+
+        /* @var ProductClass $ProductClass */
+        $ProductClass = $this->createProduct('テスト', 1)->getProductClasses()[0];
+        $Order = new Order();
+        $Order->setCustomer($Customer);
+        $Order->setUsePoint('0');
+        $Order->addOrderItem($this->newOrderItem($ProductClass, $price, $quantity));
+
+        $purchaseFlow = new PurchaseFlow();
+        $purchaseFlow->addItemHolderPostValidator($this->addPointProcessor);
+        $purchaseFlow->validate($Order, new PurchaseContext(null, $Customer));
+
+        $this->assertSame($addPoint, $Order->getAddPoint());
+    }
+
+    public static function addPointPerUnitRoundingProvider(): \Iterator
+    {
+        // round(150 * 0.01) * 3 = 2 * 3 (round(150 * 0.01 * 3) = round(4.5) = 5 ではない)
+        yield ['150', '3', '6'];
+        // round(149 * 0.01) * 3 = 1 * 3 (round(4.47) = 4 ではない)
+        yield ['149', '3', '3'];
+        yield ['155', '3', '6'];
+        yield ['1250', '1', '13'];
+        // 小数を含む価格: round(10.99 * 0.01) * 100 = 0
+        yield ['10.99', '100', '0'];
+        // round(149.99 * 0.01) * 2 = 1 * 2
+        yield ['149.99', '2', '2'];
+        // 1 個あたりのポイントが 1e14 以上でも指数表記にならない: round(10000000000000000 * 0.01) * 数量
+        yield ['10000000000000000', '0', '0'];
+        yield ['10000000000000000', '2', '200000000000000'];
+    }
+
+    /**
+     * 小数を含む通貨で, 利用ポイントが支払い金額を 1 未満の差で上回る場合もエラーにする.
+     */
+    #[Group(name: 'decimal')]
+    public function testUsePointOverDecimalPrice(): void
+    {
+        $Customer = new Customer();
+        $Customer->setPoint('10000');
+
+        /* @var ProductClass $ProductClass */
+        $ProductClass = $this->createProduct('テスト', 1)->getProductClasses()[0];
+        $Order = new Order();
+        $Order->setTotal('99.50');
+        $Order->setCustomer($Customer);
+        $Order->setUsePoint('100');
+        $Order->addOrderItem($this->newOrderItem($ProductClass, '99.50', 1));
+
+        $context = new PurchaseContext(null, $Customer);
+        $context->setFlowType(PurchaseContext::ORDER_FLOW);
+        $this->processor->removeDiscountItem($Order, $context);
+        $result = $this->processor->addDiscountItem($Order, $context);
+
+        $this->assertInstanceOf(ProcessResult::class, $result);
+        $this->assertTrue($result->isError());
+        $this->assertSame('利用ポイントがお支払い金額を上回っています。', $result->getMessage());
+    }
+
+    /**
      * @param $price int 商品の値段
      * @param $deliveryFee int
      * @param $addPoint int 期待する付与ポイント

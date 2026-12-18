@@ -52,12 +52,12 @@ class DeliveryFeeFreeByShippingPreprocessor implements ItemHolderPreprocessor
                 $total = '0';
                 $quantity = '0';
                 foreach ($Shipping->getProductOrderItems() as $Item) {
-                    $total = bcadd($total, bcmul($Item->getPriceIncTax(), $Item->getQuantity(), 0), 0);
+                    $total = bcadd($total, bcmul($Item->getPriceIncTax(), $Item->getQuantity(), 2), 2);
                     $quantity = bcadd($quantity, $Item->getQuantity(), 0);
                 }
                 // 送料無料（金額）を超えている
                 if ($this->BaseInfo->getDeliveryFreeAmount()) {
-                    if ($total >= $this->BaseInfo->getDeliveryFreeAmount()) {
+                    if (bccomp($total, $this->BaseInfo->getDeliveryFreeAmount(), 2) >= 0) {
                         $isFree = true;
                     }
                 }
