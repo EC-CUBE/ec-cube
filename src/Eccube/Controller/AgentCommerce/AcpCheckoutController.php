@@ -144,11 +144,12 @@ class AcpCheckoutController extends AbstractController
         $session = $this->findSession($request, $sessionId);
 
         $order = $session->getOrder();
-        if ($order !== null) {
-            return new JsonResponse($this->mapper->buildResponseFromOrder($session, $order, []), Response::HTTP_OK);
-        }
+        $body = $order !== null
+            ? $this->mapper->buildResponseFromOrder($session, $order, [])
+            : $this->mapper->buildProvisionalResponse($session, $this->provisionalRequestFromSession($session), []);
 
-        return new JsonResponse($this->mapper->buildProvisionalResponse($session, $this->provisionalRequestFromSession($session), []), Response::HTTP_OK);
+        // object 必須フィールドの {} 保証は HTTP 境界 (create/update/complete/cancel と同じ normalizer) に寄せる。
+        return new JsonResponse(JsonObjectFieldNormalizer::normalize($body, self::JSON_OBJECT_FIELDS), Response::HTTP_OK);
     }
 
     #[Route(path: '/acp/checkout_sessions/{sessionId}/complete', name: 'acp_checkout_complete', methods: ['POST'])]

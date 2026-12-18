@@ -63,19 +63,48 @@ final class UcpMessageMapperTest extends TestCase
         ]);
 
         $this->assertSame('invalid', $result[0]['code'], 'MUST: an error message carries a code; code-less errors default to "invalid"');
-        $this->assertSame('limited_availability', $result[1]['code'], 'MUST: a warning message carries a code; code-less warnings default to "limited_availability"');
+        $this->assertSame('quantity_adjusted', $result[1]['code'], 'MUST: a warning message carries a code; code-less warnings default to "quantity_adjusted"');
         $this->assertArrayNotHasKey('code', $result[2], 'info messages have no required code');
     }
 
-    public function testExplicitNeutralCodeIsEmittedAsIs(): void
+    /**
+     * 中立コードを UCP 仕様の標準コードへ写す (checkout-rest.md の応答例: missing + path / quantity_adjusted).
+     *
+     * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/docs/specification/checkout-rest.md
+     * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/shopping/types/error_code.json
+     */
+    public function testNeutralCodeIsMappedToUcpStandardCode(): void
     {
         $result = $this->mapper->toUcpMessages([
             new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, '住所が必要です', AgentCheckoutMessageCode::ADDRESS_REQUIRED),
             new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, '決済失敗', AgentCheckoutMessageCode::PAYMENT_FAILED),
+            new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, '不正', AgentCheckoutMessageCode::INVALID),
+            new AgentCheckoutMessage(AgentCheckoutMessageLevel::WARNING, '数量を調整しました', AgentCheckoutMessageCode::LIMITED_AVAILABILITY),
         ]);
 
-        $this->assertSame('address_required', $result[0]['code']);
+        $this->assertSame('missing', $result[0]['code'], 'a required input that is absent is reported as the standard "missing" code');
+        $this->assertSame('$.fulfillment', $result[0]['path'] ?? null, 'the missing input is identified by a JSONPath');
         $this->assertSame('payment_failed', $result[1]['code'], 'payment_failed is a UCP standard error code (error_code.json examples)');
+        $this->assertArrayNotHasKey('path', $result[1]);
+        $this->assertSame('invalid', $result[2]['code']);
+        $this->assertSame('quantity_adjusted', $result[3]['code'], 'a quantity adjusted for availability is reported as the standard "quantity_adjusted" code');
+        $this->assertArrayNotHasKey('path', $result[3], 'path is omitted when the adjusted line item is not known');
+    }
+
+    /**
+     * 'unrecoverable': no valid resource exists to act on (message_error.json の severity).
+     *
+     * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/shopping/types/message_error.json
+     */
+    public function testNonRetryableErrorIsUnrecoverable(): void
+    {
+        $result = $this->mapper->toUcpMessages([
+            new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, '決済失敗 (再試行可)', AgentCheckoutMessageCode::PAYMENT_FAILED, true),
+            new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, '決済失敗 (取消)', AgentCheckoutMessageCode::PAYMENT_FAILED, false),
+        ]);
+
+        $this->assertSame('recoverable', $result[0]['severity']);
+        $this->assertSame('unrecoverable', $result[1]['severity'], 'MUST: an error that cannot be resolved on the same session is unrecoverable');
     }
 
     public function testWarningAndInfoHaveNoSeverity(): void

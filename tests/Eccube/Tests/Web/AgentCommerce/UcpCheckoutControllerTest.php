@@ -221,7 +221,8 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
         $this->assertSame('incomplete', $created['status'], '住所未確定なら incomplete');
         $this->assertNotEmpty($created['messages'], '住所要求のメッセージを含む');
         $this->assertSame('recoverable', $created['messages'][0]['severity'], '住所は update で再入力可能なため recoverable');
-        $this->assertSame('address_required', $created['messages'][0]['code'] ?? null, 'MUST: error messages carry a code (message_error.json required)');
+        $this->assertSame('missing', $created['messages'][0]['code'] ?? null, 'MUST: error messages carry a code (message_error.json required)');
+        $this->assertSame('$.fulfillment', $created['messages'][0]['path'] ?? null, '未入力の項目を path で示す');
     }
 
     public function testStockWarningCarriesCode(): void
@@ -234,7 +235,7 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
 
         $this->assertNotEmpty($created['messages'] ?? [], '在庫超過は messages[] で通知する');
         $this->assertSame('warning', $created['messages'][0]['type']);
-        $this->assertSame('limited_availability', $created['messages'][0]['code'] ?? null, 'MUST: warning messages carry a code (message_warning.json required)');
+        $this->assertSame('quantity_adjusted', $created['messages'][0]['code'] ?? null, 'MUST: warning messages carry a code (message_warning.json required)');
     }
 
     public function testGetUnknownSessionReturns404(): void

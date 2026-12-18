@@ -25,11 +25,24 @@ use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutMessageLevel;
  * (message_error.json / message_warning.json の required)、error はさらに `severity`
  * (recoverable/requires_buyer_input/requires_buyer_review/unrecoverable) を持つ。
  *
- * `code` は生成元が付けた中立コード ({@link AgentCheckoutMessageCode}) をそのまま出し、
- * 無ければレベルに応じた既定値を補う。PurchaseFlow 由来の自由文メッセージは標準では
- * `severity: recoverable` (update で再試行可能) とする。`out_of_stock` 等のより細かい
- * 標準コードへの写像は app/Customize での拡張余地とする。
+ * `code` は生成元が付けた中立コード ({@link AgentCheckoutMessageCode}) を UCP 仕様の
+ * 標準コードへ写す (ACP 側の {@link \Eccube\Service\AgentCommerce\Acp\AcpMessageMapper} と対称)。
+ * 写像先は error_code.json の examples と checkout-rest.md の応答例に合わせる:
  *
+ * | 中立コード | UCP code | path |
+ * |---|---|---|
+ * | ADDRESS_REQUIRED | `missing` | `$.fulfillment` |
+ * | PAYMENT_FAILED | `payment_failed` | - |
+ * | INVALID / 無し (error) | `invalid` (freeform) | - |
+ * | LIMITED_AVAILABILITY / 無し (warning) | `quantity_adjusted` | - (調整した明細を特定できないため省く) |
+ *
+ * error の `severity` は {@link AgentCheckoutMessage::$retryable} から決める。再試行で解消
+ * できるものは `recoverable`、セッションを取り消した決済失敗などは `unrecoverable`。
+ * `out_of_stock` 等のより細かい標準コードへの写像は app/Customize での拡張余地とする。
+ *
+ * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/shopping/types/error_code.json (standard codes in examples)
+ * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/docs/specification/checkout-rest.md (code: "missing" + path / code: "quantity_adjusted")
+ * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/shopping/types/message_error.json (severity: unrecoverable = no valid resource exists to act on)
  * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/shopping/types/message_error.json#L6 (required: type, code, content, severity)
  * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/shopping/types/message_warning.json#L6 (required: type, code, content)
  */
@@ -64,17 +77,54 @@ class UcpMessageMapper
         ];
 
         // error / warning は code が必須 (message_error.json / message_warning.json の required)。
-        // 中立コードの値は UCP の freeform code としてそのまま使う (payment_failed は標準コードと一致)。
         // 生成元が code を付けていなければレベルに応じた既定値を補う。
         if ($message->level === AgentCheckoutMessageLevel::ERROR) {
-            $entry['code'] = ($message->code ?? AgentCheckoutMessageCode::INVALID)->value;
-            // PurchaseFlow 由来は update での再入力で解消し得るため recoverable。
-            $entry['severity'] = 'recoverable';
+            $entry['code'] = self::toUcpErrorCode($message->code);
+            $path = self::pathFor($message->code);
+            if ($path !== null) {
+                $entry['path'] = $path;
+            }
+            $entry['severity'] = $message->retryable ? 'recoverable' : 'unrecoverable';
         } elseif ($message->level === AgentCheckoutMessageLevel::WARNING) {
-            $entry['code'] = ($message->code ?? AgentCheckoutMessageCode::LIMITED_AVAILABILITY)->value;
+            $entry['code'] = self::toUcpWarningCode($message->code);
         }
 
         return $entry;
+    }
+
+    /**
+     * 中立コード → UCP の error code (標準コード優先・該当が無ければ freeform).
+     */
+    private static function toUcpErrorCode(?AgentCheckoutMessageCode $code): string
+    {
+        return match ($code) {
+            AgentCheckoutMessageCode::ADDRESS_REQUIRED => 'missing',
+            AgentCheckoutMessageCode::PAYMENT_FAILED => 'payment_failed',
+            default => 'invalid',
+        };
+    }
+
+    /**
+     * 中立コード → UCP の warning code.
+     */
+    private static function toUcpWarningCode(?AgentCheckoutMessageCode $code): string
+    {
+        return match ($code) {
+            AgentCheckoutMessageCode::LIMITED_AVAILABILITY => 'quantity_adjusted',
+            // warning 系の中立コードが増えたらここへ写像を足す。
+            default => 'quantity_adjusted',
+        };
+    }
+
+    /**
+     * 問題のある入力を指す JSONPath. 特定できないコードは null (path を出さない).
+     */
+    private static function pathFor(?AgentCheckoutMessageCode $code): ?string
+    {
+        return match ($code) {
+            AgentCheckoutMessageCode::ADDRESS_REQUIRED => '$.fulfillment',
+            default => null,
+        };
     }
 
     /**

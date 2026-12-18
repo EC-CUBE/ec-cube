@@ -74,6 +74,32 @@ final class AcpMessageMapperTest extends TestCase
         $this->assertArrayHasKey('code', $messages[0], 'MessageWarning は code が必須 (MUST)');
     }
 
+    /**
+     * warning も error と同じく中立コードを ACP MessageWarning.code の enum へ写す.
+     */
+    public function testNeutralCodeIsMappedToAcpWarningCodeEnum(): void
+    {
+        $messages = $this->mapper->toAcpMessages([
+            new AgentCheckoutMessage(AgentCheckoutMessageLevel::WARNING, '数量を調整しました', AgentCheckoutMessageCode::LIMITED_AVAILABILITY),
+            new AgentCheckoutMessage(AgentCheckoutMessageLevel::WARNING, '警告'),
+        ]);
+
+        $this->assertSame('limited_availability', $messages[0]['code'], 'LIMITED_AVAILABILITY → ACP "limited_availability"');
+        $this->assertSame('limited_availability', $messages[1]['code'], 'code-less warnings default to "limited_availability"');
+    }
+
+    /**
+     * ACP の resolution には再試行不能を表す値が無いため、retryable=false でも recoverable のまま (enum 外の値を出さない).
+     */
+    public function testNonRetryableErrorKeepsAcpResolutionWithinEnum(): void
+    {
+        $messages = $this->mapper->toAcpMessages([
+            new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, '決済失敗', AgentCheckoutMessageCode::PAYMENT_FAILED, false),
+        ]);
+
+        $this->assertContains($messages[0]['resolution'], ['recoverable', 'requires_buyer_input', 'requires_buyer_review']);
+    }
+
     public function testInfoMessageHasNoCode(): void
     {
         $messages = $this->mapper->toAcpMessages([

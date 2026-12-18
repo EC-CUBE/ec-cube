@@ -108,8 +108,7 @@ class AcpMessageMapper
             $entry['code'] = self::toAcpErrorCode($message->code);
             $entry['resolution'] = 'recoverable';
         } elseif ($message->level === AgentCheckoutMessageLevel::WARNING) {
-            // warning 系の中立コードは現状 LIMITED_AVAILABILITY のみで ACP enum に同名がある。
-            $entry['code'] = 'limited_availability';
+            $entry['code'] = self::toAcpWarningCode($message->code);
         }
 
         return $entry;
@@ -124,6 +123,18 @@ class AcpMessageMapper
             AgentCheckoutMessageCode::ADDRESS_REQUIRED => 'missing',
             AgentCheckoutMessageCode::PAYMENT_FAILED => 'payment_declined',
             default => 'invalid',
+        };
+    }
+
+    /**
+     * 中立コード → ACP MessageWarning.code (enum: low_stock / shipping_delay / limited_availability / ...).
+     */
+    private static function toAcpWarningCode(?AgentCheckoutMessageCode $code): string
+    {
+        return match ($code) {
+            AgentCheckoutMessageCode::LIMITED_AVAILABILITY => 'limited_availability',
+            // warning 系の中立コードが増えたらここへ写像を足す (enum に無い値は出せない)。
+            default => 'limited_availability',
         };
     }
 }

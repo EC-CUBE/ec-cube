@@ -309,7 +309,8 @@ class AgentCheckoutCompletionService
         $statusId = $outcome->retryable ? CheckoutSessionStatus::READY : CheckoutSessionStatus::CANCELED;
         $session->setStatus($this->requireStatus($statusId));
 
-        $message = new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, $this->errorMessageFor($outcome), AgentCheckoutMessageCode::PAYMENT_FAILED);
+        // 再試行不能な失敗はセッションを取り消すため、同じセッションへの再 complete では解消しない。
+        $message = new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, $this->errorMessageFor($outcome), AgentCheckoutMessageCode::PAYMENT_FAILED, $outcome->retryable);
 
         return new AgentCheckoutCompletionResult($session->getStatus() ?? $this->requireStatus($statusId), null, [$message]);
     }

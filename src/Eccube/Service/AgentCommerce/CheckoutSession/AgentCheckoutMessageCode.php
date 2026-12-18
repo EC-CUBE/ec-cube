@@ -23,7 +23,9 @@ namespace Eccube\Service\AgentCommerce\CheckoutSession;
  * ここでは両者へ写像できる最小の中立語彙を定義し、プロトコル固有の値への変換は
  * 各プロトコルの message mapper が担う。
  *
- * 値は UCP の freeform code としてそのまま使える識別子にしてある (ACP 側は enum へ写像する)。
+ * 値はプロトコルに依存しない識別子で、そのまま応答には出さない。ACP は enum へ、UCP は
+ * 仕様の標準コード (`missing` / `payment_failed` / `quantity_adjusted` 等) へ、それぞれの
+ * message mapper が写像する。
  *
  * @see https://github.com/agentic-commerce-protocol/agentic-commerce-protocol/blob/main/spec/2026-04-17/json-schema/schema.agentic_checkout.json MessageError / MessageWarning の code enum
  * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/shopping/types/error_code.json (freeform 可・標準コードは examples)

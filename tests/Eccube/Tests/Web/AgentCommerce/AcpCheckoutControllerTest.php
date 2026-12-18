@@ -146,6 +146,7 @@ final class AcpCheckoutControllerTest extends EccubeTestCase
         $got = $this->getJson('/acp/checkout_sessions/'.$sessionId);
         $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), 'get は 200');
         $this->assertSame($sessionId, $got['id']);
+        $this->assertStringContainsString('"capabilities":{}', (string) $this->client->getResponse()->getContent(), 'capabilities MUST serialize as {} (object) on GET too');
 
         $completed = $this->postJson('/acp/checkout_sessions/'.$sessionId.'/complete', []);
         $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
@@ -153,6 +154,11 @@ final class AcpCheckoutControllerTest extends EccubeTestCase
         $this->assertArrayHasKey('order', $completed, 'complete 後は order を含む');
         $this->assertNotEmpty($completed['order']['id']);
         $this->assertSame($sessionId, $completed['order']['checkout_session_id']);
+
+        // 受注確定後の GET (Order から組み立てる分岐) も同じ正規化を通る。
+        $this->getJson('/acp/checkout_sessions/'.$sessionId);
+        $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->assertStringContainsString('"capabilities":{}', (string) $this->client->getResponse()->getContent(), 'capabilities MUST serialize as {} (object) on GET of a completed session too');
     }
 
     public function testCreateWithoutAddressIsNotReadyForPayment(): void
