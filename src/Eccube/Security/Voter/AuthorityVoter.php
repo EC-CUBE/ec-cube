@@ -57,13 +57,10 @@ class AuthorityVoter implements VoterInterface
                 // 正規表現でURLチェック
                 $denyUrl = str_replace('/', '\/', (string) $AuthorityRole->getDenyUrl());
                 $matched = @preg_match("/^(\/{$adminRoute}{$denyUrl})/i", (string) $path);
-                if (false === $matched) {
-                    // 拒否URLの指定が正規表現として不正な場合は、エスケープしてリテラルの前方一致で判定する。
-                    // preg_match の失敗は警告であり例外ではないため、戻り値 false を明示的に拾う(フェイルオープンの防止)。
-                    $denyUrl = preg_quote((string) $AuthorityRole->getDenyUrl(), '/');
-                    $matched = preg_match("/^(\/{$adminRoute}{$denyUrl})/i", (string) $path);
-                }
-                if (1 === $matched) {
+                // 照合できない場合(正規表現として不正、バックトラック上限など)も拒否する。
+                // preg_match の失敗は警告であり例外ではないため、戻り値 false を明示的に拾う(フェイルオープンの防止)。
+                // どこを拒否する意図だったかは分からないため、文字どおりの一致などで補わない。
+                if (1 === $matched || false === $matched) {
                     return VoterInterface::ACCESS_DENIED;
                 }
             }

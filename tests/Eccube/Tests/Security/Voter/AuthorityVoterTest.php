@@ -80,9 +80,11 @@ final class AuthorityVoterTest extends EccubeTestCase
         yield [['/content'], '/admin', VoterInterface::ACCESS_GRANTED];
         yield [['/content'], '/admin/product', VoterInterface::ACCESS_GRANTED];
 
-        // D1-8: 正規表現として不正な deny_url でも拒否が効く(フェイルクローズ)
-        yield [['/content/(file'], '/admin/content/(file', VoterInterface::ACCESS_DENIED];
-        // 不正な deny_url が無関係なパスまで拒否しないこと
-        yield [['/content/(file'], '/admin/product', VoterInterface::ACCESS_GRANTED];
+        // 正規表現として照合できない deny_url は、どこを拒否する意図か分からないため、すべて拒否する(フェイルクローズ)
+        yield [['/content/(file'], '/admin/content/file_manager', VoterInterface::ACCESS_DENIED];
+        yield [['/content/file_manager['], '/admin/content/file_manager', VoterInterface::ACCESS_DENIED];
+        yield [['/content/(file'], '/admin/product', VoterInterface::ACCESS_DENIED];
+        // 正しい deny_url と並んでいても、不正なものがあれば拒否する
+        yield [['/setting', '/content/(file'], '/admin/product', VoterInterface::ACCESS_DENIED];
     }
 }

@@ -23,7 +23,9 @@ use Symfony\Component\Form\FormError;
 use Symfony\Component\Form\FormEvent;
 use Symfony\Component\Form\FormEvents;
 use Symfony\Component\OptionsResolver\OptionsResolver;
+use Symfony\Component\Validator\Constraints\Callback;
 use Symfony\Component\Validator\Constraints\Regex;
+use Symfony\Component\Validator\Context\ExecutionContextInterface;
 
 class AuthorityRoleType extends AbstractType
 {
@@ -47,6 +49,18 @@ class AuthorityRoleType extends AbstractType
                 'required' => false,
                 'constraints' => [
                     new Regex(pattern: '/^\\/.*/', message: trans('admin.setting.system.authority.deny_url_is_invalid')),
+                    // AuthorityVoter は拒否URLを正規表現として照合し、照合できない値はすべてのURLを拒否する。
+                    // 正規表現として不正な値は、保存する時点で気付けるようにする。
+                    new Callback(callback: static function (mixed $denyUrl, ExecutionContextInterface $context): void {
+                        if (!is_string($denyUrl) || '' === $denyUrl) {
+                            return;
+                        }
+                        $pattern = '/^('.str_replace('/', '\\/', $denyUrl).')/i';
+                        if (false === @preg_match($pattern, '')) {
+                            $context->buildViolation(trans('admin.setting.system.authority.deny_url_is_invalid_regex'))
+                                ->addViolation();
+                        }
+                    }),
                 ],
             ])
             ->addEventListener(FormEvents::POST_SUBMIT, function (FormEvent $event): void {
