@@ -23,7 +23,7 @@ namespace Eccube\Security;
 final class AuthorityDenyUrlMatcher
 {
     /**
-     * @param string $prefix 拒否URLの前に付ける文字列(例: `/admin`)。正規表現ではなく文字どおりに一致させる前提の値
+     * @param string $prefix 拒否URLの前に付ける文字列(例: `/admin`)。正規表現ではなく文字どおりに一致させる(preg_quote する)
      * @param string $denyUrl 拒否URL
      * @param string $url 照合する URL
      *
@@ -33,7 +33,15 @@ final class AuthorityDenyUrlMatcher
     {
         // preg_match の失敗は例外ではなく警告になるため、@ で抑えて戻り値 false を拾う。
         // 警告を例外に変える debug 時に 500 にしないためでもある。
-        $matched = @preg_match('/^('.str_replace('/', '\/', $prefix.$denyUrl).')/i', $url);
+        $pattern = str_replace('/', '\/', $denyUrl);
+
+        // 拒否URL単独で正規表現として成り立たない値は照合できないものとする。
+        // `/a)|(b` のように外側のグループを閉じる値は、連結すると成り立ってしまい、接頭辞と ^ の制約を外れて一致するため。
+        if (false === @preg_match('/'.$pattern.'/', '')) {
+            return null;
+        }
+
+        $matched = @preg_match('/^('.preg_quote($prefix, '/').$pattern.')/i', $url);
 
         return false === $matched ? null : 1 === $matched;
     }

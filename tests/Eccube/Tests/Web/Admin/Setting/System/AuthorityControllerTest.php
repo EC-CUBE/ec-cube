@@ -185,6 +185,7 @@ final class AuthorityControllerTest extends AbstractAdminWebTestCase
     {
         yield '閉じ括弧が無い' => ['/content/(file'];
         yield '角括弧が閉じていない' => ['/content/file_manager['];
+        yield '外側のグループを閉じる' => ['/a)|(b'];
     }
 
     /**

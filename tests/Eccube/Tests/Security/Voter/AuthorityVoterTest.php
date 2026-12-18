@@ -84,6 +84,7 @@ final class AuthorityVoterTest extends EccubeTestCase
         yield [['/content/(file'], '/admin/content/file_manager', VoterInterface::ACCESS_DENIED];
         yield [['/content/file_manager['], '/admin/content/file_manager', VoterInterface::ACCESS_DENIED];
         yield [['/content/(file'], '/admin/product', VoterInterface::ACCESS_DENIED];
+        yield [['/a)|(b'], '/admin/product', VoterInterface::ACCESS_DENIED];
         // 正しい deny_url と並んでいても、不正なものがあれば拒否する
         yield [['/setting', '/content/(file'], '/admin/product', VoterInterface::ACCESS_DENIED];
     }

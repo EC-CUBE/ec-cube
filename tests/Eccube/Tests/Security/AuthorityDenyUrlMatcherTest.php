@@ -40,6 +40,9 @@ final class AuthorityDenyUrlMatcherTest extends TestCase
         yield '接頭辞のスラッシュも区切り文字と衝突しない' => ['/sub/admin', '/content', '/sub/admin/content', true];
         yield '閉じ括弧が無いと照合できない' => ['/admin', '/content/(file', '/admin/content/file_manager', null];
         yield '角括弧が閉じていないと照合できない' => ['/admin', '/content/file_manager[', '/admin/content/file_manager', null];
+        yield '外側のグループを閉じる拒否URLは照合できない' => ['/admin', '/a)|(b', '/admin/bulk', null];
+        yield '接頭辞の括弧は文字どおりに扱う' => ['/sh(op/admin', '/content', '/sh(op/admin/content', true];
+        yield '接頭辞のドットは任意の1文字にならない' => ['/shop.v2/admin', '/content', '/shopXv2/admin/content', false];
     }
 
     public function testIsValid(): void
@@ -48,5 +51,6 @@ final class AuthorityDenyUrlMatcherTest extends TestCase
         $this->assertTrue(AuthorityDenyUrlMatcher::isValid('/(product|order)/edit'));
         $this->assertFalse(AuthorityDenyUrlMatcher::isValid('/content/(file'));
         $this->assertFalse(AuthorityDenyUrlMatcher::isValid('/content/file_manager['));
+        $this->assertFalse(AuthorityDenyUrlMatcher::isValid('/a)|(b'));
     }
 }
