@@ -201,7 +201,8 @@ bin/console eccube:keystore:generate      # 未生成の鍵だけを作る（冪
 `eccube:cache:build` の案内を返す。`eccube:page:apply` は、有効なプラグインが登録した既定ページ（`@PluginCode/xxx`。
 ユーザーが作成したページは対象外）を保存したとき、上書き用の `app/template/plugin/{code}` がまだ twig に
 登録されていない場合も同じく `3` を返す（登録はコンテナのコンパイル時に決まるため。`--no-cache-clear` を付けても、
-内容が変わらず `unchanged` でも、登録されるまで返す）。
+内容が変わらず `unchanged` でも、登録されるまで返す）。`eccube:contents:import` も、取り込んだページが
+この状態なら `3` を返す。案内は標準エラー出力へ書き、`--format=json` では要否を `container_rebuild_required` で返す。
 
 `html/` はドキュメントルートのため、`eccube:user-data:put` は管理画面のファイル管理と同じ
 ファイル名・拡張子の検証（`eccube_file_uploadable_extensions`）を通す。`.php` 等は配置できない。

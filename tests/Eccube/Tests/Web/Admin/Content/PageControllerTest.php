@@ -321,6 +321,42 @@ final class PageControllerTest extends AbstractAdminWebTestCase
     }
 
     /**
+     * @user_data に探索先を追加した環境では, フロントはそこにある本文を表示する.
+     * 編集画面も同じ本文を読み戻す (書き込み先の app/template/user_data だけを見ると空になる).
+     */
+    public function testRoutingAdminContentPageEditReadsUserDataPageFromAdditionalPath(): void
+    {
+        $client = $this->client;
+        $name = 'additional_'.bin2hex(random_bytes(4));
+        $Page = $this->createPluginNamespacePage($name, $name, Page::EDIT_TYPE_USER);
+
+        $additionalDir = sys_get_temp_dir().'/eccube_user_data_'.bin2hex(random_bytes(4));
+        $source = '{% extends \'default_frame.twig\' %}';
+        // 追加した探索先を編集画面のリクエストへ引き継ぐため, カーネルを作り直さない
+        $client->disableReboot();
+        $this->registerTwigNamespacePath('user_data', $additionalDir);
+        (new Filesystem())->dumpFile($additionalDir.'/'.$name.'.twig', $source);
+
+        try {
+            $this->assertSame(
+                $source,
+                static::getContainer()->get(Environment::class)->getLoader()->getSourceContext('@user_data/'.$name.'.twig')->getCode(),
+                'フロントと同じ解決では追加した探索先の本文になる'
+            );
+
+            $crawler = $client->request(
+                Request::METHOD_GET,
+                $this->generateUrl('admin_content_page_edit', ['id' => $Page->getId()])
+            );
+
+            $this->assertTrue($client->getResponse()->isSuccessful());
+            $this->assertSame($source, $crawler->filter('#main_edit_tpl_data')->text());
+        } finally {
+            (new Filesystem())->remove($additionalDir);
+        }
+    }
+
+    /**
      * 名前空間付きのファイル名を持つページの編集画面が開ける.
      *
      * 読み取り時に @user_data/ を前置すると "@user_data/@Boomerang/xxx.twig" という

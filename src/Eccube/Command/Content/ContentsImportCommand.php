@@ -168,22 +168,38 @@ final class ContentsImportCommand extends Command
             return 1;
         }
 
-        $applied = array_filter(
-            $results,
-            static fn (ContentsImportResult $r): bool => ContentStatus::Unchanged !== $r->status
-        );
-        if ($dryRun || [] === $applied || $input->getOption('no-cache-clear')) {
-            if (!$quiet && $dryRun) {
+        if ($dryRun) {
+            if (!$quiet) {
                 $io->note('dry-run のため適用していません.');
             }
 
             return 0;
         }
 
-        if (!$quiet) {
+        $applied = array_filter(
+            $results,
+            static fn (ContentsImportResult $r): bool => ContentStatus::Unchanged !== $r->status
+        );
+        if (!$quiet && [] !== $applied && !$input->getOption('no-cache-clear')) {
             $io->success('取り込みました.');
         }
 
-        return $this->clearContentCache($io) ? 0 : self::EXIT_MANUAL_ACTION_REQUIRED;
+        // 変更が無ければ消すキャッシュは無く, --no-cache-clear が省略するのもキャッシュの削除だけ.
+        // コンテナの再構築は別の操作なので, どちらの場合も必要なら案内する (eccube:page:apply と同じ)
+        $cleared = [] === $applied
+            || $input->getOption('no-cache-clear')
+            || $this->clearContentCache($io);
+
+        $rebuildRequired = array_filter(
+            $results,
+            static fn (ContentsImportResult $r): bool => $r->containerRebuildRequired
+        );
+        if ([] !== $rebuildRequired) {
+            $this->reportContainerRebuildRequired($io);
+
+            return self::EXIT_MANUAL_ACTION_REQUIRED;
+        }
+
+        return $cleared ? 0 : self::EXIT_MANUAL_ACTION_REQUIRED;
     }
 }

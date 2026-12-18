@@ -333,6 +333,43 @@ final class PageCommandTest extends EccubeTestCase
     }
 
     /**
+     * --format=json の標準出力は JSON だけにする. 再構築の案内は標準エラー出力へ書き,
+     * 要否は container_rebuild_required で受け取れるようにする.
+     * キャッシュを削除する場合も --no-cache-clear の場合も同じ.
+     */
+    public function testApplyJsonStaysParsableWhenContainerRebuildIsRequired(): void
+    {
+        $code = 'Rebuild'.bin2hex(random_bytes(4));
+        $namespaceDir = $this->pluginOverrideDir().'/'.$code;
+        $this->createPluginNamespacePage('@'.$code.'/'.$this->route);
+        $this->pageContentService = $this->createPageContentServiceWithEnabledPlugins($code);
+
+        try {
+            foreach (['cache clear' => [], '--no-cache-clear' => ['--no-cache-clear' => true]] as $case => $options) {
+                $tester = new CommandTester($this->createApplyCommand());
+                $tester->execute(
+                    ['--route' => $this->route, '--body' => 'body '.$case, '--format' => 'json'] + $options,
+                    ['capture_stderr_separately' => true]
+                );
+
+                $this->assertSame(3, $tester->getStatusCode(), $case);
+                $decoded = json_decode($tester->getDisplay(), true);
+                $this->assertIsArray($decoded, $case.': 標準出力は JSON として読める');
+                $this->assertTrue($decoded['container_rebuild_required'], $case);
+                $this->assertStringContainsString('eccube:cache:build', $tester->getErrorOutput(), $case.': 案内は標準エラー出力へ書く');
+            }
+
+            // コンテナを作り直した後の状態
+            $this->registerTwigNamespacePath($code, $namespaceDir);
+            $tester = $this->apply(['--route' => $this->route, '--body' => 'registered', '--format' => 'json']);
+            $this->assertSame(0, $tester->getStatusCode());
+            $this->assertFalse(json_decode($tester->getDisplay(), true)['container_rebuild_required']);
+        } finally {
+            (new Filesystem())->remove($namespaceDir);
+        }
+    }
+
+    /**
      * 無効なプラグインの名前空間は, eccube:cache:build を実行しても twig に登録されない.
      * 案内に従っても解消しないため, 終了コード 3 を返さない.
      */
