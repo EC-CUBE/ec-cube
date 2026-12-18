@@ -14,6 +14,7 @@
 namespace Eccube\Service\Composer;
 
 use Composer\Console\Application;
+use Composer\InstalledVersions;
 use Doctrine\ORM\NonUniqueResultException;
 use Doctrine\ORM\NoResultException;
 use Doctrine\Persistence\Mapping\MappingException;
@@ -21,11 +22,14 @@ use Eccube\Common\EccubeConfig;
 use Eccube\Entity\BaseInfo;
 use Eccube\Exception\PluginException;
 use Eccube\Repository\BaseInfoRepository;
+use Eccube\Repository\PluginRepository;
 use Eccube\Service\PluginContext;
+use Eccube\Service\PluginService;
 use Eccube\Service\SchemaService;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
 
 /**
  * Class ComposerApiService
@@ -36,8 +40,18 @@ class ComposerApiService implements ComposerServiceInterface
 
     private ?string $workingDir = null;
 
-    public function __construct(protected EccubeConfig $eccubeConfig, private readonly BaseInfoRepository $baseInfoRepository, private readonly SchemaService $schemaService, private readonly PluginContext $pluginContext)
-    {
+    /**
+     * @param \Closure(): PluginService $pluginServiceClosure PluginService が ComposerServiceInterface に依存しているため遅延取得する
+     */
+    public function __construct(
+        protected EccubeConfig $eccubeConfig,
+        private readonly BaseInfoRepository $baseInfoRepository,
+        private readonly SchemaService $schemaService,
+        private readonly PluginContext $pluginContext,
+        private readonly PluginRepository $pluginRepository,
+        #[AutowireServiceClosure(PluginService::class)]
+        private readonly \Closure $pluginServiceClosure,
+    ) {
     }
 
     /**
@@ -111,7 +125,8 @@ class ComposerApiService implements ComposerServiceInterface
     #[\Override]
     public function execRemove($packageName, $output = null): string
     {
-        $this->dropTableToExtra($packageName);
+        $pluginCodes = $this->dropTableToExtra($packageName);
+        [$managedCodes, $uninstallLog] = $this->uninstallPlugins($pluginCodes, $output);
 
         $packageName = explode(' ', trim($packageName));
 
@@ -119,7 +134,7 @@ class ComposerApiService implements ComposerServiceInterface
         $this->execConfig('allow-plugins.symfony/flex', ['false']);
 
         try {
-            return $this->runCommand([
+            $log = $this->runCommand([
                 'command' => 'remove',
                 'packages' => $packageName,
                 '--ignore-platform-reqs' => true,
@@ -131,6 +146,14 @@ class ComposerApiService implements ComposerServiceInterface
         } finally {
             $this->execConfig('allow-plugins.symfony/flex', ['true']);
         }
+
+        // プラグインのディレクトリは composer が削除する. アセットだけはここで削除する.
+        // 事前のアンインストールの後に composer が失敗して再試行した場合は登録が外れているため, 登録の有無で絞らない
+        foreach ($managedCodes as $code) {
+            ($this->pluginServiceClosure)()->removeAssets($code);
+        }
+
+        return $uninstallLog.$log;
     }
 
     /**
@@ -410,13 +433,16 @@ class ComposerApiService implements ComposerServiceInterface
     }
 
     /**
+     * @return array<string, string> パッケージ名と, app/Plugin のディレクトリ名から求めたプラグインコードの対応
+     *
      * @throws PluginException
      * @throws MappingException
      * @throws \ReflectionException
      */
-    private function dropTableToExtra(string $packageNames): void
+    private function dropTableToExtra(string $packageNames): array
     {
         $projectRoot = $this->eccubeConfig->get('kernel.project_dir');
+        $pluginCodes = [];
 
         foreach (explode(' ', trim($packageNames)) as $packageName) {
             $pluginCode = null;
@@ -437,6 +463,73 @@ class ComposerApiService implements ComposerServiceInterface
             foreach ($this->pluginContext->getExtraEntityNamespaces() as $namespace) {
                 $this->schemaService->dropTable($namespace);
             }
+            $pluginCodes[$packageName] = $pluginCode;
         }
+
+        return $pluginCodes;
+    }
+
+    /**
+     * composer remove を実行する前に, プラグインのアンインストール処理を済ませる.
+     *
+     * composer はパッケージのディレクトリを非同期の rm -rf で削除し, 同じバッチの削除がすべて始まってから完了を待つ.
+     * ec-cube/plugin-installer の uninstall フックでアンインストール処理を行うと, 依存パッケージ (先に削除が始まる) の
+     * ファイルを Doctrine のメタデータ読み込みで include する処理と rm -rf が競合し, 削除がときどき失敗する.
+     * ここでアンインストールを済ませておけば, フックは登録の外れたプラグインを見つけられず何もしない.
+     *
+     * プラグインのファイルは残す. composer はインストール先のディレクトリが無いパッケージを未インストールとみなし,
+     * 削除の処理を行わないため.
+     *
+     * 有効なプラグインや, 有効なプラグインから依存されているプラグインは対象外とし, フック側のエラーに任せる.
+     * composer の管理外のプラグイン (アーカイブからインストールしたもの等) は composer remove で削除されないため触らない.
+     *
+     * @param array<string, string> $pluginCodes パッケージ名とプラグインコードの対応
+     *
+     * @return array{0: list<string>, 1: string} composer の管理下にあるプラグインコードと, その間の出力.
+     *                                           $output を渡した場合, 出力は $output へ書き込み, 空文字を返す
+     */
+    private function uninstallPlugins(array $pluginCodes, ?OutputInterface $output): array
+    {
+        $managedCodes = [];
+        // PluginManager が echo した内容をレスポンスへ混ぜないよう, runCommand() と同じくバッファに受ける
+        ob_start();
+        try {
+            foreach ($pluginCodes as $packageName => $code) {
+                // installed.php のパッケージ名は小文字
+                $packageName = strtolower($packageName);
+                if (!str_starts_with($packageName, 'ec-cube/') || !InstalledVersions::isInstalled($packageName)) {
+                    continue;
+                }
+                $managedCodes[] = $code;
+
+                $Plugin = null;
+                foreach ($this->pluginRepository->findAll() as $p) {
+                    // 大文字小文字を区別するファイルシステムを考慮して, dropTableToExtra() と同じく小文字で比較する
+                    if (strtolower($p->getCode()) === strtolower($code)) {
+                        $Plugin = $p;
+                        break;
+                    }
+                }
+                if ($Plugin === null || $Plugin->isEnabled()) {
+                    continue;
+                }
+                $pluginService = ($this->pluginServiceClosure)();
+                if ($pluginService->findDependentPlugin($Plugin->getCode(), true) !== []) {
+                    continue;
+                }
+                $pluginService->uninstall($Plugin, false);
+            }
+        } finally {
+            // 例外で中断した場合や, この後に composer が失敗した場合も出力が残るよう, ここで書き出す
+            $log = (string) ob_get_clean();
+            if ($output !== null) {
+                $output->write($log);
+                $log = '';
+            } elseif ($log !== '') {
+                log_info($log);
+            }
+        }
+
+        return [$managedCodes, $log];
     }
 }
