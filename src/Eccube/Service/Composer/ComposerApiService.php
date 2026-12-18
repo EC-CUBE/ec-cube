@@ -14,6 +14,7 @@
 namespace Eccube\Service\Composer;
 
 use Composer\Console\Application;
+use Composer\InstalledVersions;
 use Doctrine\ORM\NonUniqueResultException;
 use Doctrine\ORM\NoResultException;
 use Doctrine\Persistence\Mapping\MappingException;
@@ -124,8 +125,8 @@ class ComposerApiService implements ComposerServiceInterface
     #[\Override]
     public function execRemove($packageName, $output = null): string
     {
-        $this->dropTableToExtra($packageName);
-        [$uninstalledCodes, $uninstallLog] = $this->uninstallPlugins($packageName, $output);
+        $pluginCodes = $this->dropTableToExtra($packageName);
+        [$managedCodes, $uninstallLog] = $this->uninstallPlugins($pluginCodes, $output);
 
         $packageName = explode(' ', trim($packageName));
 
@@ -146,8 +147,9 @@ class ComposerApiService implements ComposerServiceInterface
             $this->execConfig('allow-plugins.symfony/flex', ['true']);
         }
 
-        // プラグインのディレクトリは composer が削除する. アセットだけはここで削除する
-        foreach ($uninstalledCodes as $code) {
+        // プラグインのディレクトリは composer が削除する. アセットだけはここで削除する.
+        // 事前のアンインストールの後に composer が失敗して再試行した場合は登録が外れているため, 登録の有無で絞らない
+        foreach ($managedCodes as $code) {
             ($this->pluginServiceClosure)()->removeAssets($code);
         }
 
@@ -431,13 +433,16 @@ class ComposerApiService implements ComposerServiceInterface
     }
 
     /**
+     * @return array<string, string> パッケージ名と, app/Plugin のディレクトリ名から求めたプラグインコードの対応
+     *
      * @throws PluginException
      * @throws MappingException
      * @throws \ReflectionException
      */
-    private function dropTableToExtra(string $packageNames): void
+    private function dropTableToExtra(string $packageNames): array
     {
         $projectRoot = $this->eccubeConfig->get('kernel.project_dir');
+        $pluginCodes = [];
 
         foreach (explode(' ', trim($packageNames)) as $packageName) {
             $pluginCode = null;
@@ -458,7 +463,10 @@ class ComposerApiService implements ComposerServiceInterface
             foreach ($this->pluginContext->getExtraEntityNamespaces() as $namespace) {
                 $this->schemaService->dropTable($namespace);
             }
+            $pluginCodes[$packageName] = $pluginCode;
         }
+
+        return $pluginCodes;
     }
 
     /**
@@ -473,23 +481,27 @@ class ComposerApiService implements ComposerServiceInterface
      * 削除の処理を行わないため.
      *
      * 有効なプラグインや, 有効なプラグインから依存されているプラグインは対象外とし, フック側のエラーに任せる.
+     * composer の管理外のプラグイン (アーカイブからインストールしたもの等) は composer remove で削除されないため触らない.
      *
-     * @return array{0: list<string>, 1: string} アンインストールしたプラグインコードと, その間の出力.
+     * @param array<string, string> $pluginCodes パッケージ名とプラグインコードの対応
+     *
+     * @return array{0: list<string>, 1: string} composer の管理下にあるプラグインコードと, その間の出力.
      *                                           $output を渡した場合, 出力は $output へ書き込み, 空文字を返す
      */
-    private function uninstallPlugins(string $packageNames, ?OutputInterface $output): array
+    private function uninstallPlugins(array $pluginCodes, ?OutputInterface $output): array
     {
-        $uninstalledCodes = [];
+        $managedCodes = [];
         // PluginManager が echo した内容をレスポンスへ混ぜないよう, runCommand() と同じくバッファに受ける
         ob_start();
         try {
-            foreach (explode(' ', trim($packageNames)) as $packageName) {
-                // "foo/bar:1.0.0" 形式のバージョン指定を外す
-                [$name] = explode(':', $packageName);
-                [$vendor, $code] = explode('/', $name) + [null, null];
-                if ($vendor !== 'ec-cube' || $code === null) {
+            foreach ($pluginCodes as $packageName => $code) {
+                // installed.php のパッケージ名は小文字
+                $packageName = strtolower($packageName);
+                if (!str_starts_with($packageName, 'ec-cube/') || !InstalledVersions::isInstalled($packageName)) {
                     continue;
                 }
+                $managedCodes[] = $code;
+
                 $Plugin = null;
                 foreach ($this->pluginRepository->findAll() as $p) {
                     // 大文字小文字を区別するファイルシステムを考慮して, dropTableToExtra() と同じく小文字で比較する
@@ -506,17 +518,18 @@ class ComposerApiService implements ComposerServiceInterface
                     continue;
                 }
                 $pluginService->uninstall($Plugin, false);
-                $uninstalledCodes[] = $Plugin->getCode();
             }
         } finally {
+            // 例外で中断した場合や, この後に composer が失敗した場合も出力が残るよう, ここで書き出す
             $log = (string) ob_get_clean();
+            if ($output !== null) {
+                $output->write($log);
+                $log = '';
+            } elseif ($log !== '') {
+                log_info($log);
+            }
         }
 
-        if ($output !== null) {
-            $output->write($log);
-            $log = '';
-        }
-
-        return [$uninstalledCodes, $log];
+        return [$managedCodes, $log];
     }
 }
