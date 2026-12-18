@@ -30,6 +30,7 @@ use Eccube\Repository\Master\DeviceTypeRepository;
 use Eccube\Repository\PageLayoutRepository;
 use Eccube\Repository\PageRepository;
 use Eccube\Request\Context;
+use Eccube\Security\AuthorityDenyUrlMatcher;
 use Eccube\Service\SiteStructuredDataService;
 use Eccube\Service\SystemService;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
@@ -246,11 +247,8 @@ class TwigInitializeListener implements EventSubscriberInterface
                 $param = array_key_exists('param', $childNav) ? $childNav['param'] : [];
                 $url = $this->router->generate($childNav['url'], $param);
                 foreach ($AuthorityRoles as $AuthorityRole) {
-                    $denyUrl = str_replace('/', '\/', $baseUrl.$AuthorityRole->getDenyUrl());
-                    // AuthorityVoter と同じく、照合できない拒否URL(正規表現として不正など)は拒否として扱う。
-                    // 警告を例外に変える debug 時でも 500 にしないよう、@ で抑えて戻り値 false を拾う。
-                    $matched = @preg_match("/^({$denyUrl})/i", $url);
-                    if (1 === $matched || false === $matched) {
+                    // AuthorityVoter と同じく、照合できない拒否URL(正規表現として不正など)は拒否として扱う(null)
+                    if (false !== AuthorityDenyUrlMatcher::match($baseUrl, (string) $AuthorityRole->getDenyUrl(), $url)) {
                         // 権限がないURLの場合は配列から削除
                         unset($parentNav[$key]);
                         break;

@@ -16,6 +16,7 @@ namespace Eccube\Security\Voter;
 use Eccube\Common\EccubeConfig;
 use Eccube\Entity\Member;
 use Eccube\Repository\AuthorityRoleRepository;
+use Eccube\Security\AuthorityDenyUrlMatcher;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\Authorization\Voter\Vote;
@@ -54,13 +55,20 @@ class AuthorityVoter implements VoterInterface
 
             foreach ($AuthorityRoles as $AuthorityRole) {
                 // 許可しないURLが含まれていればアクセス拒否
-                // 正規表現でURLチェック
-                $denyUrl = str_replace('/', '\/', (string) $AuthorityRole->getDenyUrl());
-                $matched = @preg_match("/^(\/{$adminRoute}{$denyUrl})/i", (string) $path);
-                // 照合できない場合(正規表現として不正、バックトラック上限など)も拒否する。
-                // preg_match の失敗は警告であり例外ではないため、戻り値 false を明示的に拾う(フェイルオープンの防止)。
+                $matched = AuthorityDenyUrlMatcher::match('/'.$adminRoute, (string) $AuthorityRole->getDenyUrl(), (string) $path);
+                // 照合できない場合(正規表現として不正、バックトラック上限など)も拒否する(フェイルオープンの防止)。
                 // どこを拒否する意図だったかは分からないため、文字どおりの一致などで補わない。
-                if (1 === $matched || false === $matched) {
+                if (null === $matched) {
+                    // 管理画面のすべての URL が拒否されるため、原因の権限設定を特定できるよう記録する。
+                    log_error('拒否URLを正規表現として照合できないため、アクセスを拒否しました。権限設定の拒否URLを確認してください。', [
+                        'authority_role_id' => $AuthorityRole->getId(),
+                        'deny_url' => $AuthorityRole->getDenyUrl(),
+                        'preg_last_error' => preg_last_error_msg(),
+                    ]);
+
+                    return VoterInterface::ACCESS_DENIED;
+                }
+                if ($matched) {
                     return VoterInterface::ACCESS_DENIED;
                 }
             }

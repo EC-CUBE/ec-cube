@@ -15,6 +15,7 @@ namespace Eccube\Form\Type\Admin;
 
 use Eccube\Entity\AuthorityRole;
 use Eccube\Entity\Master\Authority;
+use Eccube\Security\AuthorityDenyUrlMatcher;
 use Symfony\Bridge\Doctrine\Form\Type\EntityType;
 use Symfony\Component\Form\AbstractType;
 use Symfony\Component\Form\Extension\Core\Type\TextType;
@@ -55,8 +56,7 @@ class AuthorityRoleType extends AbstractType
                         if (!is_string($denyUrl) || '' === $denyUrl) {
                             return;
                         }
-                        $pattern = '/^('.str_replace('/', '\\/', $denyUrl).')/i';
-                        if (false === @preg_match($pattern, '')) {
+                        if (!AuthorityDenyUrlMatcher::isValid($denyUrl)) {
                             $context->buildViolation(trans('admin.setting.system.authority.deny_url_is_invalid_regex'))
                                 ->addViolation();
                         }
