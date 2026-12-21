@@ -110,11 +110,16 @@ class CsvImportService implements \Iterator, \SeekableIterator, \Countable
             \SplFileObject::SKIP_EMPTY |
             \SplFileObject::READ_AHEAD
         );
-        $this->file->setCsvControl(
-            $delimiter,
-            $enclosure,
-            $escape
-        );
+        // SplFileObject::setCsvControl() は PHP 8.6 で非推奨になった。READ_CSV の区切り文字等を
+        // 指定する代替手段は無いため, SplFileObject の既定値 (',' '"' '\\') と異なる場合だけ呼ぶ。
+        // 既定値以外を設定している環境では PHP 8.6 で E_DEPRECATED が出るが, 動作は変わらない。
+        if ([$delimiter, $enclosure, $escape] !== [',', '"', '\\']) {
+            $this->file->setCsvControl(
+                $delimiter,
+                $enclosure,
+                $escape
+            );
+        }
     }
 
     /**

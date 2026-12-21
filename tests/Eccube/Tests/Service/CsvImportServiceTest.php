@@ -18,6 +18,7 @@ namespace Eccube\Tests\Service;
 use Eccube\Service\CsvImportService;
 use Eccube\Stream\Filter\ConvertLineFeedFilter;
 use Eccube\Stream\Filter\SjisToUtf8EncodingFilter;
+use PHPUnit\Framework\Attributes\IgnoreDeprecations;
 
 /**
  * Copyright (C) 2012-2014 David de Boer <david@ddeboer.nl>
@@ -249,6 +250,24 @@ final class CsvImportServiceTest extends AbstractServiceTestCase
 
         $this->assertSame(["'=col1", 'col2'], $reader->getColumnHeaders());
         $this->assertSame(["'=col1" => "'=1+1", 'col2' => 'a'], $reader->getRow(1));
+    }
+
+    /**
+     * 区切り文字等が SplFileObject の既定値と異なる場合は従来どおり反映する.
+     *
+     * SplFileObject::setCsvControl() は PHP 8.6 で非推奨のため既定値では呼ばないが,
+     * eccube_csv_import_delimiter 等で既定値以外を設定した環境の読み込み結果は変えない.
+     * (PHP 8.6 では E_DEPRECATED が出るため, このテストだけ非推奨の検出から外す)
+     */
+    #[IgnoreDeprecations]
+    public function testNonDefaultCsvControlIsApplied(): void
+    {
+        $file = $this->createStringFile("id;name\n1;'a;b'\n");
+        $reader = new CsvImportService($file, ';', "'");
+        $reader->setHeaderRowNumber(0);
+
+        $this->assertSame(['id', 'name'], $reader->getColumnHeaders());
+        $this->assertSame(['id' => '1', 'name' => 'a;b'], $reader->getRow(1));
     }
 
     protected function getReader(string $filename): CsvImportService
