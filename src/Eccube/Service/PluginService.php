@@ -886,7 +886,7 @@ class PluginService
                     continue;
                 }
                 // ec-cube/plugin-installer の uninstall フックと同じく, パッケージ名は大文字小文字を区別せずに比較する
-                $requires = array_map('strtolower', array_keys($json['require']));
+                $requires = array_map(strtolower(...), array_keys($json['require']));
                 if (in_array(strtolower(self::VENDOR_NAME.'/'.$pluginCode), $requires, true)) {
                     $dependents[] = $plugin->getCode();
                 }
