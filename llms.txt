@@ -28,7 +28,7 @@ bin/console eccube:install
 ## Architecture
 
 - **Framework**: Symfony 7.4 (full-stack)
-- **Language**: PHP 8.2 / 8.3 / 8.4 / 8.5
+- **Language**: PHP 8.2 / 8.3 / 8.4 / 8.5 / 8.6
 - **ORM**: Doctrine ORM 3.x with Doctrine DBAL 4.x
 - **Template Engine**: Twig 3.x
 - **Database**: PostgreSQL 13–18 or MySQL 8.4 LTS

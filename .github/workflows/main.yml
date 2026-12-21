@@ -36,7 +36,7 @@ jobs:
     uses: ./.github/workflows/e2e-test.yml
     # PR/push では最新 PHP のみ。全バージョンは weekly-test.yml が週次で回す
     with:
-      php-versions: "['8.5']"
+      php-versions: "['8.6']"
   agentic-commerce-e2e:
     # plugin-test と並列で実行する (同じ needs)。
     needs: [ unit-test, e2e-test ]
@@ -52,7 +52,7 @@ jobs:
     needs: [ unit-test, e2e-test ]
     uses: ./.github/workflows/plugin-test.yml
     with:
-      php-versions: "['8.5']"
+      php-versions: "['8.6']"
   permission-lanes-test:
     needs: [ unit-test, e2e-test ]
     # Web サーバーと CLI の書き込み権限を分けた構成 (docker-compose.permission-lanes.yml) を
@@ -63,7 +63,7 @@ jobs:
     needs: [ plugin-test ]
     uses: ./.github/workflows/e2e-test-throttling.yml
     with:
-      php-versions: "['8.5']"
+      php-versions: "['8.6']"
 #  deny-test:
 #    needs: [ plugin-test ]
 #    uses: ./.github/workflows/deny-test.yml

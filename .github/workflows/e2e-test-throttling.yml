@@ -6,13 +6,13 @@ on:
       php-versions:
         description: 'テスト対象 PHP バージョンの JSON 配列'
         type: string
-        default: "['8.2', '8.3', '8.4', '8.5']"
+        default: "['8.2', '8.3', '8.4', '8.5', '8.6']"
   workflow_dispatch:
     inputs:
       php-versions:
         description: 'テスト対象 PHP バージョンの JSON 配列'
         type: string
-        default: "['8.2', '8.3', '8.4', '8.5']"
+        default: "['8.2', '8.3', '8.4', '8.5', '8.6']"
 
 permissions:
   contents: read

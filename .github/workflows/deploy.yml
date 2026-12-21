@@ -33,7 +33,7 @@ jobs:
       - name: Setup PHP
         uses: nanasess/setup-php@6e78a56349ee2b751525bdbc0905e07293007bb4  # master
         with:
-          php-version: '8.5'
+          php-version: '8.6'
           extensions: redis
 
       - name: Install to Composer
