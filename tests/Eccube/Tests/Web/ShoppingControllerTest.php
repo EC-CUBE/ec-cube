@@ -850,7 +850,7 @@ final class ShoppingControllerTest extends AbstractShoppingControllerTestCase
     /**
      * カート→購入確認画面→完了画面(配送業者を変更する)
      */
-    public function testCompleteWithChangeDeliveryName()
+    public function testCompleteWithChangeDeliveryName(): void
     {
         $Customer = $this->createCustomer();
         $SaleTypeNormal = $this->entityManager->find(SaleType::class, SaleType::SALE_TYPE_NORMAL);
@@ -934,7 +934,7 @@ final class ShoppingControllerTest extends AbstractShoppingControllerTestCase
     /**
      * 手続き画面の初期選択とは別の配送業者に変更した場合, 受注の配送業者名も更新される
      */
-    public function testCompleteWithChangeDeliveryFromDefault()
+    public function testCompleteWithChangeDeliveryFromDefault(): void
     {
         $Customer = $this->createCustomer();
         /** @var Delivery $DefaultDelivery */
