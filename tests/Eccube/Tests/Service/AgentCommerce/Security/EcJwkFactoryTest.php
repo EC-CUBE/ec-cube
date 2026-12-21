@@ -16,8 +16,8 @@ declare(strict_types=1);
 namespace Eccube\Tests\Service\AgentCommerce\Security;
 
 use Eccube\Service\AgentCommerce\Security\EcJwkFactory;
-use phpseclib3\Crypt\EC;
-use phpseclib3\Crypt\EC\PublicKey;
+use phpseclib4\Crypt\EC;
+use phpseclib4\Crypt\EC\PublicKey;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -26,7 +26,7 @@ use PHPUnit\Framework\TestCase;
  * EC 公開鍵 → JWK (RFC 7517) / kid (RFC 7638 JWK Thumbprint) の変換が,
  * 実行環境 (ext-sodium の有無) に依存せず RFC の base64url 表現になることを検証する.
  *
- * phpseclib3 の toString('JWK') は ext-sodium が無い環境では padding 付き ("=") の
+ * phpseclib の toString('JWK') は ext-sodium が無い環境では padding 付き ("=") の
  * base64url を返す. RFC 7515 §2 は padding 省略を要求し, kid も x/y の文字列から
  * 算出されるため, padding の有無で同じ鍵の kid が変わってはならない.
  *

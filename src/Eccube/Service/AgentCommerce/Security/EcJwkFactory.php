@@ -59,7 +59,7 @@ final class EcJwkFactory
     /**
      * 公開鍵から JWK の座標 (x, y; base64url) を抽出する.
      *
-     * phpseclib3 の toString('JWK') は ext-sodium が無い環境では padding 付き
+     * phpseclib の toString('JWK') は ext-sodium が無い環境では padding 付き
      * (末尾 "=") の base64url を返す (Strings::base64url_encode のフォールバック先
      * paragonie Base64UrlSafe::encode が padding を付けるため). RFC 7515 §2 の
      * base64url は padding 省略が必須なので, 環境差に関わらず必ず正規化する.
