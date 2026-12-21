@@ -616,6 +616,53 @@ final class PageContentServiceTest extends EccubeTestCase
     }
 
     /**
+     * twig.paths に相対パスで登録した @user_data の探索先は, twig のローダと同じく kernel.project_dir から解決する.
+     * 作業ディレクトリから解決すると, プロジェクトルート以外から実行したときに本文を読み戻せない.
+     */
+    public function testFindTemplateResolvesRelativeUserDataPathFromProjectDir(): void
+    {
+        $projectDir = (string) self::getContainer()->getParameter('kernel.project_dir');
+        $relativeDir = 'var/test_user_data_'.bin2hex(random_bytes(4));
+        $this->createdDirs[] = $projectDir.'/'.$relativeDir;
+        (new Filesystem())->dumpFile($projectDir.'/'.$relativeDir.'/'.$this->route.'.twig', 'relative body');
+        $this->registerTwigNamespacePath('user_data', $relativeDir);
+        $Page = $this->createPluginNamespacePage($this->route, Page::EDIT_TYPE_USER);
+
+        $cwd = (string) getcwd();
+        chdir(sys_get_temp_dir());
+        try {
+            $this->assertSame('relative body', $this->pageContentService->findTemplate($Page));
+        } finally {
+            chdir($cwd);
+        }
+    }
+
+    /**
+     * 上書き用ディレクトリが相対パスで登録されていても, 登録済みと判定して再構築を求めない.
+     */
+    public function testSaveDoesNotRequireContainerRebuildWhenNamespaceDirIsRegisteredRelatively(): void
+    {
+        $code = 'Relative'.bin2hex(random_bytes(4));
+        $projectDir = (string) self::getContainer()->getParameter('kernel.project_dir');
+        $namespaceDir = $this->pluginOverrideDir().'/'.$code;
+        $this->createdDirs[] = $namespaceDir;
+        mkdir($namespaceDir, 0777, true);
+        $this->registerTwigNamespacePath($code, substr($namespaceDir, strlen($projectDir) + 1));
+        $this->createPluginNamespacePage('@'.$code.'/'.$this->route, Page::EDIT_TYPE_DEFAULT);
+        $this->pageContentService = $this->createPageContentServiceWithEnabledPlugins($code);
+
+        $cwd = (string) getcwd();
+        chdir(sys_get_temp_dir());
+        try {
+            $result = $this->apply(['body' => 'body']);
+        } finally {
+            chdir($cwd);
+        }
+
+        $this->assertFalse($result->containerRebuildRequired, '相対パスの登録も kernel.project_dir から解決する');
+    }
+
+    /**
      * app/template へ上書きしておらず, コアのテンプレートを解決できる既定ページ.
      */
     private function findDefaultPageWithoutOverride(): Page

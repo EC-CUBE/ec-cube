@@ -211,7 +211,7 @@ class PageContentService
                 continue;
             }
             foreach ($loader->getPaths($namespace) as $path) {
-                if (self::normalizeDir($path) === $expected) {
+                if (self::normalizeDir($this->resolveLoaderPath($path)) === $expected) {
                     return true;
                 }
             }
@@ -243,7 +243,7 @@ class PageContentService
                 continue;
             }
             foreach ($loader->getPaths($namespace) as $dir) {
-                $path = rtrim($dir, '/\\').'/'.ltrim($name, '/\\');
+                $path = rtrim($this->resolveLoaderPath($dir), '/\\').'/'.ltrim($name, '/\\');
                 if (is_file($path)) {
                     return $path;
                 }
@@ -251,6 +251,23 @@ class PageContentService
         }
 
         return null;
+    }
+
+    /**
+     * twig のローダに登録されたパスを絶対パスにする.
+     *
+     * twig.paths に相対パスを書くと, ローダには相対パスのまま登録され, FilesystemLoader は
+     * 基準ディレクトリ (TwigBundle が渡す kernel.project_dir) から解決する.
+     * そのまま is_file() / realpath() に渡すと作業ディレクトリから解決してしまい,
+     * bin/console をプロジェクトルート以外から実行したときなどに食い違う.
+     */
+    private function resolveLoaderPath(string $path): string
+    {
+        if ($this->filesystem->isAbsolutePath($path)) {
+            return $path;
+        }
+
+        return $this->eccubeConfig->get('kernel.project_dir').'/'.$path;
     }
 
     private static function normalizeDir(string $dir): string
