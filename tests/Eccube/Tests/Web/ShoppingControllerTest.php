@@ -856,6 +856,8 @@ final class ShoppingControllerTest extends AbstractShoppingControllerTestCase
         $SaleTypeNormal = $this->entityManager->find(SaleType::class, SaleType::SALE_TYPE_NORMAL);
         $Delivery = static::getContainer()->get(Generator::class)->createDelivery();
         $Delivery->setSaleType($SaleTypeNormal);
+        // Generator の sort_no は乱数(0〜99)のため固定し, 常に手続き画面の初期選択になるようにする.
+        $Delivery->setSortNo(999);
         $this->entityManager->flush($Delivery);
         $Payments = $this->paymentRepository->findAll();
         $this->setUpPayments($Delivery, $Payments);
