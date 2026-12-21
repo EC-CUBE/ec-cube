@@ -885,8 +885,9 @@ class PluginService
                 if (!isset($json['require'])) {
                     continue;
                 }
-                if (array_key_exists(self::VENDOR_NAME.'/'.$pluginCode, $json['require']) // 前方互換用
-                    || array_key_exists(self::VENDOR_NAME.'/'.strtolower($pluginCode), $json['require'])) {
+                // ec-cube/plugin-installer の uninstall フックと同じく, パッケージ名は大文字小文字を区別せずに比較する
+                $requires = array_map('strtolower', array_keys($json['require']));
+                if (in_array(strtolower(self::VENDOR_NAME.'/'.$pluginCode), $requires, true)) {
                     $dependents[] = $plugin->getCode();
                 }
             }

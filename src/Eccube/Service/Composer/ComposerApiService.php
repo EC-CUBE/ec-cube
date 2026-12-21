@@ -517,6 +517,10 @@ class ComposerApiService implements ComposerServiceInterface
                 if ($pluginService->findDependentPlugin($Plugin->getCode(), true) !== []) {
                     continue;
                 }
+                // dropTableToExtra() のループで最後のプラグインに設定されたままなので, スキーマ更新で
+                // SchemaService が除外する追加の Entity のネームスペースを, アンインストールするプラグインのものにする
+                $this->pluginContext->setCode($code);
+                $this->pluginContext->setUninstall();
                 $pluginService->uninstall($Plugin, false);
             }
         } finally {
