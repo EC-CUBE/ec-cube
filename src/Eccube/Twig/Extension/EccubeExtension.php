@@ -81,7 +81,7 @@ class EccubeExtension extends AbstractExtension
     public function getTests(): array
     {
         return [
-            new TwigTest('integer', fn ($value) => is_integer($value)),
+            new TwigTest('integer', fn ($value) => is_int($value)),
         ];
     }
 
