@@ -52,7 +52,7 @@ use Symfony\Component\Routing\Attribute\Route;
  * - POST   /acp/checkout_sessions/{id}       (update)   -> 200
  * - GET    /acp/checkout_sessions/{id}       (get)      -> 200
  * - POST   /acp/checkout_sessions/{id}/complete         -> 200 (order)
- * - POST   /acp/checkout_sessions/{id}/cancel           -> 200 (canceled) / 405 (確定済)
+ * - POST   /acp/checkout_sessions/{id}/cancel           -> 200 (canceled) / 405 (終端)
  *
  * 設計:
  * - セッションレスなエージェント向けに {@link CheckoutSession} で Cart/Order を束ねる。
@@ -214,7 +214,7 @@ class AcpCheckoutController extends AbstractController
         return $this->withIdempotency($request, fn (): array => $this->locker->transactional($session, function (CheckoutSession $session): array {
             if ($this->terminator->isTerminal($session)) {
                 // 既に完了/取消/期限切れのセッションは取消不可 (ACP: 405 Not Allowed)。
-                return $this->protocolError(405, 'not_allowed', 'A completed or canceled checkout session cannot be canceled.');
+                return $this->protocolError(405, 'not_allowed', 'A completed, canceled, or expired checkout session cannot be canceled.');
             }
 
             // 中断中 (在庫引当済み) なら在庫を回収してから canceled にする。

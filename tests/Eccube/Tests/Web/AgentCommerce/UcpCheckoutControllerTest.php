@@ -16,6 +16,7 @@ declare(strict_types=1);
 namespace Eccube\Tests\Web\AgentCommerce;
 
 use Eccube\Entity\CheckoutSession;
+use Eccube\Entity\Master\CheckoutSessionStatus;
 use Eccube\Entity\Order;
 use Eccube\Entity\ProductClass;
 use Eccube\Repository\BaseInfoRepository;
@@ -25,6 +26,7 @@ use Eccube\Service\AgentCommerce\Payment\PaymentOutcome;
 use Eccube\Service\AgentCommerce\Payment\UcpPaymentHandlerInterface;
 use Eccube\Service\Payment\Method\CreditCard;
 use Eccube\Tests\EccubeTestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -295,6 +297,76 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
         $canceled = $this->postJson('/ucp/checkout-sessions/'.$sessionId.'/cancel', []);
         $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
         $this->assertSame('canceled', $canceled['status'], 'cancel 後は canceled');
+    }
+
+    /**
+     * 終端 (完了・取消・期限切れ) のセッションへの cancel は 422 invalid_session_state で拒否し、ステータスを変えない.
+     */
+    #[DataProvider(methodName: 'terminalStatuses')]
+    public function testCancelTerminalSessionReturns422AndKeepsStatus(int $statusId): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
+        $sessionId = $created['id'];
+
+        // 回収処理を経ずに終端へ遷移させる。DB 上の値は identity map を通さずに読む。
+        $connection = $this->entityManager->getConnection();
+        $connection->executeStatement(
+            'UPDATE dtb_checkout_session SET checkout_session_status_id = :status WHERE session_id = :id',
+            ['status' => $statusId, 'id' => $sessionId],
+        );
+
+        $result = $this->postJson('/ucp/checkout-sessions/'.$sessionId.'/cancel', []);
+        $this->assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->assertSame('invalid_session_state', $result['code'] ?? null);
+        $this->assertSame($statusId, (int) $connection->fetchOne('SELECT checkout_session_status_id FROM dtb_checkout_session WHERE session_id = ?', [$sessionId]), 'ステータスを書き換えない');
+    }
+
+    /**
+     * @return \Iterator<string, array{int}>
+     */
+    public static function terminalStatuses(): \Iterator
+    {
+        yield 'completed' => [CheckoutSessionStatus::COMPLETED];
+        yield 'canceled' => [CheckoutSessionStatus::CANCELED];
+        yield 'expired' => [CheckoutSessionStatus::EXPIRED];
+    }
+
+    /**
+     * ready の後に販売価格が変わったら、complete は確定せず警告と再計算した金額を返す (#7219).
+     */
+    public function testPriceChangeBeforeCompleteReturnsWarningWithoutCompleting(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
+        $this->assertSame('ready_for_complete', $created['status']);
+        $totalBefore = $this->totalOf($created);
+
+        $ProductClass->setPrice02((string) ((int) $ProductClass->getPrice02() * 2));
+        $this->entityManager->flush();
+
+        $result = $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', []);
+        $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->assertSame('ready_for_complete', $result['status'], '確定せず ready_for_complete のまま');
+        $this->assertArrayNotHasKey('order', $result, '受注を確定しない');
+        $this->assertContains('warning', array_column($result['messages'] ?? [], 'type'), '価格変更を警告で返す');
+        $this->assertGreaterThan($totalBefore, $this->totalOf($result), '再計算した金額を返す');
+
+        $completed = $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', []);
+        $this->assertSame('completed', $completed['status'], '新しい金額の提示後の complete は確定する');
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function totalOf(array $body): int
+    {
+        foreach ($body['totals'] ?? [] as $total) {
+            if (($total['type'] ?? null) === 'total') {
+                return (int) $total['amount'];
+            }
+        }
+        $this->fail('totals に total が無い');
     }
 
     /**

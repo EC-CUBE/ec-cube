@@ -29,6 +29,7 @@ use Eccube\Service\AgentCommerce\AgentCheckoutPurchaseFlowAdapter;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutAddress;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutCompletionService;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutLineItem;
+use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutMessageLevel;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutRequest;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutSessionLocker;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutSessionTerminator;
@@ -762,6 +763,74 @@ final class AgentCheckoutCompletionServiceTest extends EccubeTestCase
     /**
      * Order を構築済みの ready なセッションを作る.
      */
+    /**
+     * ready の後に販売価格が変わったら、確定せず警告を返し、再計算した金額を受注に反映する (#7219).
+     *
+     * 店頭の購入フローが確定時の警告で注文手続き画面へ戻すのと同じ扱い。在庫引当・与信は行わず、
+     * 購入者が新しい金額を確認した後の complete で確定する。
+     */
+    public function testPriceChangeAfterReadyIsNotCompleted(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $stock = $ProductClass->getProductStock();
+        $session = $this->createReadySession($ProductClass, 1);
+
+        $newPrice = (int) $ProductClass->getPrice02() * 2;
+        $ProductClass->setPrice02((string) $newPrice);
+        $this->entityManager->flush();
+
+        $handler = $this->stubHandler([PaymentOutcome::authorized('auth_1')], PaymentOutcome::completed('cap_1'));
+        $service = $this->service($handler);
+
+        $first = $service->complete($session, []);
+        $this->assertSame(CheckoutSessionStatus::READY, $first->status->getId(), '価格変更の警告があれば ready に据え置く');
+        $this->assertNotInstanceOf(Order::class, $first->order, '確定しない');
+        $this->assertContains(AgentCheckoutMessageLevel::WARNING, array_map(static fn ($m) => $m->level, $first->messages), '価格変更を警告で返す');
+        $this->assertSame(0, $handler->authorizeCount, '与信しない');
+        $this->entityManager->refresh($stock);
+        $this->assertInstanceOf(ProductStock::class, $stock);
+        $this->assertSame(100, (int) $stock->getStock(), '在庫を引き当てない');
+
+        $order = $session->getOrder();
+        $this->assertInstanceOf(Order::class, $order);
+        $item = $order->getProductOrderItems()[0];
+        $this->assertSame($newPrice, (int) $item->getPrice(), '受注の明細は新しい販売価格に再計算される');
+
+        // 新しい金額を確認した後の complete は確定する。
+        $second = $service->complete($session, []);
+        $this->assertSame(CheckoutSessionStatus::COMPLETED, $second->status->getId(), '再計算後の complete は確定する');
+        $this->assertSame(1, $handler->authorizeCount);
+        $this->entityManager->refresh($stock);
+        $this->assertSame(99, (int) $stock->getStock());
+    }
+
+    /**
+     * ready の後に在庫が減って数量が切り詰められたら、確定せず警告を返す (#7219).
+     */
+    public function testQuantityTruncationAfterReadyIsNotCompleted(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $session = $this->createReadySession($ProductClass, 2);
+
+        $ProductClass->setStock('1');
+        $ProductClass->getProductStock()->setStock('1');
+        $this->entityManager->flush();
+
+        $handler = $this->stubHandler([PaymentOutcome::authorized('auth_1')], PaymentOutcome::completed('cap_1'));
+        $result = $this->service($handler)->complete($session, []);
+
+        $this->assertSame(CheckoutSessionStatus::READY, $result->status->getId(), '数量の切り詰めの警告があれば ready に据え置く');
+        $this->assertNotInstanceOf(Order::class, $result->order, '確定しない');
+        $this->assertContains(AgentCheckoutMessageLevel::WARNING, array_map(static fn ($m) => $m->level, $result->messages), '数量の切り詰めを警告で返す');
+        $this->assertSame(0, $handler->authorizeCount, '与信しない');
+
+        $order = $session->getOrder();
+        $this->assertInstanceOf(Order::class, $order);
+        $this->assertSame(1, (int) $order->getProductOrderItems()[0]->getQuantity(), '受注の数量は在庫数へ切り詰められる');
+        $this->entityManager->refresh($ProductClass->getProductStock());
+        $this->assertSame(1, (int) $ProductClass->getProductStock()->getStock(), '在庫を引き当てない');
+    }
+
     private function createReadySession(ProductClass $ProductClass, int $quantity): CheckoutSession
     {
         $request = new AgentCheckoutRequest(

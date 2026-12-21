@@ -55,7 +55,7 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
  * - GET    /ucp/checkout-sessions/{id}       (get)           -> 200
  * - PUT    /ucp/checkout-sessions/{id}       (update)        -> 200 (全置換)
  * - POST   /ucp/checkout-sessions/{id}/complete             -> 200 (order)
- * - POST   /ucp/checkout-sessions/{id}/cancel               -> 200 (canceled)
+ * - POST   /ucp/checkout-sessions/{id}/cancel               -> 200 (canceled) / 422 (終端)
  *
  * 設計:
  * - セッションレスなエージェント向けに {@link CheckoutSession} で Cart/Order を束ねる。
@@ -220,14 +220,14 @@ class UcpCheckoutController extends AbstractController
         $session = $this->findSession($request, $sessionId);
 
         return $this->withIdempotency($request, fn (): array => $this->locker->transactional($session, function (CheckoutSession $session): array {
-            if ($session->getStatus()?->getId() === CheckoutSessionStatus::COMPLETED) {
-                return $this->protocolError(422, 'invalid_session_state', 'A completed checkout session cannot be canceled.');
+            if ($this->terminator->isTerminal($session)) {
+                // 終端 (完了/取消/期限切れ) のセッションは取消不可。UCP は状態エラーの HTTP ステータスを定めないため、
+                // complete・update の状態エラーと同じ 422 invalid_session_state で返す。
+                return $this->protocolError(422, 'invalid_session_state', 'A completed, canceled, or expired checkout session cannot be canceled.');
             }
 
-            // 中断中 (在庫引当済み) なら在庫を回収してから canceled にする。取消・期限切れ済みは据え置く。
-            if (!$this->terminator->isTerminal($session)) {
-                $this->terminator->cancel($session);
-            }
+            // 中断中 (在庫引当済み) なら在庫を回収してから canceled にする。
+            $this->terminator->cancel($session);
 
             $order = $session->getOrder();
             $body = $order !== null

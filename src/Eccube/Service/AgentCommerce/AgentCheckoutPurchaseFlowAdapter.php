@@ -107,6 +107,11 @@ class AgentCheckoutPurchaseFlowAdapter
      * ビジネス系エラー (在庫不足・販売制限等) は例外でなく messages[] に反映し、その場合は
      * prepare を行わない。プロトコル系エラー (不正な商品参照等) は呼び出し前段で弾く。
      *
+     * 警告 (見積後の価格変更、在庫・販売制限による数量の切り詰め等) が出た場合も prepare を行わない。
+     * validate は受注を新しい価格・数量へ書き換えるため、そのまま確定すると購入者が見ていない金額・数量で
+     * 受注が成立する。店頭の購入フローが警告で注文手続き画面へ戻すのと同じ扱い
+     * ({@link \Eccube\Controller\AbstractShoppingController::executePurchaseFlow()})。
+     *
      * 注意: PurchaseFlow の StockReduceProcessor が EntityManager::lock() (悲観ロック) を使うため、
      * **トランザクションがアクティブな状態で呼ぶこと**。トランザクション境界の管理 (および
      * EMV-3DS 等の外部サイト遷移時の中断) は決済オーケストレーション層 (PaymentMethod 相当の
@@ -119,7 +124,7 @@ class AgentCheckoutPurchaseFlowAdapter
 
         $messages = $this->runFlow(function (PurchaseContext $context) use ($Order): PurchaseFlowResult {
             $result = $this->shoppingPurchaseFlow->validate($Order, $context);
-            if (!$result->hasError()) {
+            if (!$result->hasError() && !$result->hasWarning()) {
                 $this->shoppingPurchaseFlow->prepare($Order, $context);
             }
 

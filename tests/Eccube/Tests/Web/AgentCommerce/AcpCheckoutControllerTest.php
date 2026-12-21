@@ -15,9 +15,11 @@ declare(strict_types=1);
 
 namespace Eccube\Tests\Web\AgentCommerce;
 
+use Eccube\Entity\Master\CheckoutSessionStatus;
 use Eccube\Entity\ProductClass;
 use Eccube\Repository\BaseInfoRepository;
 use Eccube\Tests\EccubeTestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -315,6 +317,74 @@ final class AcpCheckoutControllerTest extends EccubeTestCase
         $result = $this->postJson('/acp/checkout_sessions/'.$created['id'].'/cancel', []);
         $this->assertSame(Response::HTTP_METHOD_NOT_ALLOWED, $this->client->getResponse()->getStatusCode(), '完了済セッションの cancel は 405');
         $this->assertSame('not_allowed', $result['code']);
+    }
+
+    /**
+     * 取消済み・期限切れのセッションへの cancel も 405 で拒否し、ステータスを変えない.
+     */
+    #[DataProvider(methodName: 'canceledOrExpiredStatuses')]
+    public function testCancelTerminalSessionReturns405AndKeepsStatus(int $statusId): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/acp/checkout_sessions', $this->createPayload((int) $ProductClass->getId()));
+
+        // 回収処理を経ずに終端へ遷移させる。DB 上の値は identity map を通さずに読む。
+        $connection = $this->entityManager->getConnection();
+        $connection->executeStatement(
+            'UPDATE dtb_checkout_session SET checkout_session_status_id = :status WHERE session_id = :id',
+            ['status' => $statusId, 'id' => $created['id']],
+        );
+
+        $result = $this->postJson('/acp/checkout_sessions/'.$created['id'].'/cancel', []);
+        $this->assertSame(Response::HTTP_METHOD_NOT_ALLOWED, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->assertSame('not_allowed', $result['code'] ?? null);
+        $this->assertSame($statusId, (int) $connection->fetchOne('SELECT checkout_session_status_id FROM dtb_checkout_session WHERE session_id = ?', [$created['id']]), 'ステータスを書き換えない');
+    }
+
+    /**
+     * @return \Iterator<string, array{int}>
+     */
+    public static function canceledOrExpiredStatuses(): \Iterator
+    {
+        yield 'canceled' => [CheckoutSessionStatus::CANCELED];
+        yield 'expired' => [CheckoutSessionStatus::EXPIRED];
+    }
+
+    /**
+     * ready の後に販売価格が変わったら、complete は確定せず警告と再計算した金額を返す (#7219).
+     */
+    public function testPriceChangeBeforeCompleteReturnsWarningWithoutCompleting(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/acp/checkout_sessions', $this->createPayload((int) $ProductClass->getId()));
+        $this->assertSame('ready_for_payment', $created['status']);
+        $totalBefore = $this->totalOf($created);
+
+        $ProductClass->setPrice02((string) ((int) $ProductClass->getPrice02() * 2));
+        $this->entityManager->flush();
+
+        $result = $this->postJson('/acp/checkout_sessions/'.$created['id'].'/complete', []);
+        $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->assertSame('ready_for_payment', $result['status'], '確定せず ready_for_payment のまま');
+        $this->assertArrayNotHasKey('order', $result, '受注を確定しない');
+        $this->assertContains('warning', array_column($result['messages'] ?? [], 'type'), '価格変更を警告で返す');
+        $this->assertGreaterThan($totalBefore, $this->totalOf($result), '再計算した金額を返す');
+
+        $completed = $this->postJson('/acp/checkout_sessions/'.$created['id'].'/complete', []);
+        $this->assertSame('completed', $completed['status'], '新しい金額の提示後の complete は確定する');
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function totalOf(array $body): int
+    {
+        foreach ($body['totals'] ?? [] as $total) {
+            if (($total['type'] ?? null) === 'total') {
+                return (int) $total['amount'];
+            }
+        }
+        $this->fail('totals に total が無い');
     }
 
     public function testMissingBearerReturns401(): void

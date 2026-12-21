@@ -326,8 +326,10 @@ class AgentCheckoutCompletionService
         // 再開 complete: 引当は初回で済んでいるため再 prepare しない。
         if (!$isResume) {
             $prepareResult = $this->purchaseFlowAdapter->prepare($order, $member);
-            if ($prepareResult->hasError()) {
+            if ($prepareResult->hasError() || $prepareResult->hasWarning()) {
                 // ビジネス系エラー (在庫不足等): 確定せず messages[] を返す (status 据置)。
+                // 警告 (価格変更・数量の切り詰め) も同じ。受注は再計算後の金額・数量へ書き換わっており、
+                // 応答でそれを提示して購入者の確認を経てから改めて complete させる (引当は行っていない)。
                 return new AgentCheckoutCompletionResult($this->requireCurrentStatus($session), null, $prepareResult->messages);
             }
         }
