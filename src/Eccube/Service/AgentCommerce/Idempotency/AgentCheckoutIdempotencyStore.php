@@ -79,7 +79,10 @@ class AgentCheckoutIdempotencyStore
             // 同じキーは以後ずっと処理中 (409) になる。一定時間を過ぎた予約は放棄されたものとして消し、
             // このリクエストで予約を取り直す。並行して取り直した場合は一意制約でどちらか一方に寄る。
             // 取り直すのは同じ内容の再送だけ。異なる内容でのキーの再利用は、従来どおり競合として拒否する。
-            // 業務の更新と応答の保存は別々にコミットするため、落ちたのが応答の保存前でも処理は適用済みであり得る。
+            // 業務の更新と応答の保存は別々に flush する。HTTP 経由では TransactionListener がリクエスト全体を
+            // 1 つのトランザクションで包むため両者は同時に確定する (途中で落ちれば予約ごと巻き戻る) が、
+            // TransactionListener が無効な構成や CLI からの呼び出しでは別々に確定し、落ちたのが応答の保存前でも
+            // 処理は適用済みであり得る。
             // 取り直しは、再実行しても状態機械が二重実行を止める操作だけに限る ($reclaimAbandoned)。
             $this->entityManager->getConnection()->executeStatement(
                 'DELETE FROM dtb_agent_checkout_idempotency WHERE id = :id AND response_status IS NULL',

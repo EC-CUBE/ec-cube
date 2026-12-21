@@ -26,6 +26,10 @@ use Eccube\Entity\CheckoutSession;
  * セッション行を `SELECT ... FOR UPDATE` で読み直し、後続のリクエストを先行のコミットまで待たせる。
  *
  * SQLite は行ロック構文を持たないため、ロックは付与されない (書き込みはデータベース単位で直列化される)。
+ *
+ * HTTP 経由では TransactionListener がリクエスト全体をトランザクションで包むため、本クラスの開始・コミットは
+ * ネストしたトランザクション (savepoint の作成・解放) になる。行ロックはリクエスト全体のコミット
+ * (kernel.terminate) まで保持され、後続のリクエストはそこまで待つ。直列化の保証は変わらない。
  */
 class AgentCheckoutSessionLocker
 {
