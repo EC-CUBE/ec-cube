@@ -44,8 +44,11 @@ document.addEventListener('DOMContentLoaded', function() {
         }).then(function(res) {
             return res.text().then(function(text) {
                 var json = null;
-                try { json = text ? JSON.parse(text) : null; } catch (e) { json = null; }
-                if (!res.ok) {
+                var parsed = true;
+                try { json = JSON.parse(text); } catch (e) { parsed = false; }
+                // JSON と宣言された応答を解析できないときは, 処理の途中で壊れた可能性があるため失敗として扱う
+                var isBrokenJson = !parsed && /\bjson\b/.test(res.headers.get('Content-Type') || '');
+                if (!res.ok || isBrokenJson) {
                     var err = new Error('HTTP ' + res.status);
                     err.responseJSON = json;
                     err.responseText = text;
