@@ -82,6 +82,31 @@ test.describe('Front Top Page (EF01)', () => {
     await expect(slides.first()).not.toHaveClass(/is-active/);
   });
 
+  test('送信がキャンセルされたフォームではオーバーレイを表示しない', async ({ page }) => {
+    await page.goto('/');
+    await page.waitForLoadState('load');
+    const overlay = page.locator('.bg-load-overlay');
+    const searchButton = page.locator(headerSearchForm).first().locator('button.ec-headerSearch__keywordBtn');
+
+    // 本体より後に document へ登録された処理がキャンセルした場合も含めて判定する
+    await page.evaluate(() => {
+      document.addEventListener('submit', (e) => {
+        e.preventDefault();
+        document.body.dataset.submitCanceled = 'true';
+      }, { once: true });
+    });
+    await searchButton.click();
+    await expect(page.locator('body')).toHaveAttribute('data-submit-canceled', 'true');
+    await expect(overlay).toHaveCount(0);
+
+    // キャンセルされなければ表示する (submit イベントだけを発生させ, 画面は遷移させない)
+    await page.evaluate(() => {
+      document.querySelector('.ec-headerSearch form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await expect(overlay).toHaveCount(1);
+  });
+
   test('EF0101-UC02-T02 TOPページ SP のドロワーで下層カテゴリを開いてから遷移する', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/');

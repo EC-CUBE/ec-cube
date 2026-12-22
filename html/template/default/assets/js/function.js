@@ -167,8 +167,11 @@ document.addEventListener('DOMContentLoaded', function() {
     // click ではなく submit イベントを使うことで、
     // event.preventDefault() を click 時に呼ぶ AJAX フォーム（カート追加など）では
     // submit イベントが発火しないためオーバーレイが表示されない
-    document.addEventListener('submit', function() {
-        loadingOverlay();
+    // submit がキャンセルされたかどうかは, form や document に登録された処理がすべて終わる window で判定する
+    window.addEventListener('submit', function(e) {
+        if (!e.defaultPrevented) {
+            loadingOverlay();
+        }
     });
 
     // anchorをクリックした時にformを裏で作って指定のメソッドでリクエストを飛ばす
