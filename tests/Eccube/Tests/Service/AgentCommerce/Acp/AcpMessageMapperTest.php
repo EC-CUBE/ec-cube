@@ -82,10 +82,12 @@ final class AcpMessageMapperTest extends TestCase
         $messages = $this->mapper->toAcpMessages([
             new AgentCheckoutMessage(AgentCheckoutMessageLevel::WARNING, '数量を調整しました', AgentCheckoutMessageCode::LIMITED_AVAILABILITY),
             new AgentCheckoutMessage(AgentCheckoutMessageLevel::WARNING, '警告'),
+            new AgentCheckoutMessage(AgentCheckoutMessageLevel::WARNING, '価格が変わりました', AgentCheckoutMessageCode::PRICE_CHANGED),
         ]);
 
         $this->assertSame('limited_availability', $messages[0]['code'], 'LIMITED_AVAILABILITY → ACP "limited_availability"');
         $this->assertSame('limited_availability', $messages[1]['code'], 'code-less warnings default to "limited_availability"');
+        $this->assertSame('price_change', $messages[2]['code'], 'PRICE_CHANGED → ACP "price_change"');
     }
 
     /**

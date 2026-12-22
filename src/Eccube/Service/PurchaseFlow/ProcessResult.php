@@ -60,4 +60,12 @@ class ProcessResult
     {
         return $this->message;
     }
+
+    /**
+     * 結果を返した Processor / Validator のクラス名 (呼び出し元が渡していなければ null).
+     */
+    public function getClass(): ?string
+    {
+        return $this->class;
+    }
 }

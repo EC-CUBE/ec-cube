@@ -34,6 +34,7 @@ use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutMessageLevel;
  * | ADDRESS_REQUIRED | `missing` | `$.fulfillment` |
  * | PAYMENT_FAILED | `payment_failed` | - |
  * | INVALID / 無し (error) | `invalid` (freeform) | - |
+ * | PRICE_CHANGED (warning) | `price_changed` (freeform) | - |
  * | LIMITED_AVAILABILITY / 無し (warning) | `quantity_adjusted` | - (調整した明細を特定できないため省く) |
  *
  * error の `severity` は {@link AgentCheckoutMessage::$retryable} から決める。再試行で解消
@@ -111,6 +112,7 @@ class UcpMessageMapper
     {
         return match ($code) {
             AgentCheckoutMessageCode::LIMITED_AVAILABILITY => 'quantity_adjusted',
+            AgentCheckoutMessageCode::PRICE_CHANGED => 'price_changed',
             // warning 系の中立コードが増えたらここへ写像を足す。
             default => 'quantity_adjusted',
         };

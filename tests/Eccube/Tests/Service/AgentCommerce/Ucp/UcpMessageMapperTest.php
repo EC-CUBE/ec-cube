@@ -80,6 +80,7 @@ final class UcpMessageMapperTest extends TestCase
             new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, '決済失敗', AgentCheckoutMessageCode::PAYMENT_FAILED),
             new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, '不正', AgentCheckoutMessageCode::INVALID),
             new AgentCheckoutMessage(AgentCheckoutMessageLevel::WARNING, '数量を調整しました', AgentCheckoutMessageCode::LIMITED_AVAILABILITY),
+            new AgentCheckoutMessage(AgentCheckoutMessageLevel::WARNING, '価格が変わりました', AgentCheckoutMessageCode::PRICE_CHANGED),
         ]);
 
         $this->assertSame('missing', $result[0]['code'], 'a required input that is absent is reported as the standard "missing" code');
@@ -89,6 +90,7 @@ final class UcpMessageMapperTest extends TestCase
         $this->assertSame('invalid', $result[2]['code']);
         $this->assertSame('quantity_adjusted', $result[3]['code'], 'a quantity adjusted for availability is reported as the standard "quantity_adjusted" code');
         $this->assertArrayNotHasKey('path', $result[3], 'path is omitted when the adjusted line item is not known');
+        $this->assertSame('price_changed', $result[4]['code'], 'a price change is not reported as a quantity adjustment');
     }
 
     /**

@@ -133,6 +133,7 @@ class AcpMessageMapper
     {
         return match ($code) {
             AgentCheckoutMessageCode::LIMITED_AVAILABILITY => 'limited_availability',
+            AgentCheckoutMessageCode::PRICE_CHANGED => 'price_change',
             // warning 系の中立コードが増えたらここへ写像を足す (enum に無い値は出せない)。
             default => 'limited_availability',
         };

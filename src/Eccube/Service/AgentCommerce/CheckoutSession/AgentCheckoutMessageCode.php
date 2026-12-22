@@ -38,6 +38,9 @@ enum AgentCheckoutMessageCode: string
     /** 在庫等の制約により数量が調整された、または一部しか提供できない (PurchaseFlow の警告). */
     case LIMITED_AVAILABILITY = 'limited_availability';
 
+    /** 見積後に販売価格・送料・手数料・税率が変わり、金額を再計算した (PurchaseFlow の警告). */
+    case PRICE_CHANGED = 'price_changed';
+
     /** 送料・税の確定に必要な配送先住所が未指定. */
     case ADDRESS_REQUIRED = 'address_required';
 

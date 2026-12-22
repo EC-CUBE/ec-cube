@@ -21,6 +21,7 @@ use Eccube\Entity\Order;
 use Eccube\Entity\ProductClass;
 use Eccube\Repository\BaseInfoRepository;
 use Eccube\Repository\CheckoutSessionRepository;
+use Eccube\Repository\TaxRuleRepository;
 use Eccube\Service\AgentCommerce\Payment\AgentCheckoutPaymentHandlerRegistry;
 use Eccube\Service\AgentCommerce\Payment\PaymentOutcome;
 use Eccube\Service\AgentCommerce\Payment\UcpPaymentHandlerInterface;
@@ -155,9 +156,8 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
     /**
      * exchangePaymentToken() が契約に反して例外を投げても HTTP 500 にせずビジネス系エラーへ写像する.
      *
-     * 本メソッドは complete の状態機械の**外側** (controller のペイロード解決時) で呼ばれるため、
-     * {@link \Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutCompletionService} が
-     * authorize/capture に対して持つ例外の砦が効かない。
+     * 例外は {@link \Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutCompletionService} が
+     * 捕捉し、セッションを据え置く。
      */
     public function testPaymentTokenExchangeExceptionIsMappedToBusinessError(): void
     {
@@ -171,6 +171,9 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
         $ProductClass = $this->createPurchasableProductClass('100');
         $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
 
+        // カーネルを再起動しないと、税率のメモリキャッシュが前のリクエストの EntityManager のエンティティを持ち続ける。
+        self::getContainer()->get(TaxRuleRepository::class)->clearCache();
+
         $completed = $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', [
             'payment' => ['instruments' => [['handler_id' => self::THROWING_HANDLER_ID, 'credential' => ['token' => 'tok_broken']]]],
         ]);
@@ -180,6 +183,33 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
         $this->assertNotEmpty($completed['messages'] ?? [], 'ビジネス系エラーとして messages[] を返す');
         $this->assertNotSame('', $completed['messages'][0]['content'] ?? '', 'メッセージ本文が空でない');
         $this->assertSame('error', $completed['messages'][0]['type'] ?? null);
+    }
+
+    /**
+     * 価格変更の警告で止まる complete では、クレデンシャルを交換しない (交換すると例外を投げるハンドラで確かめる).
+     */
+    public function testPriceChangeWarningStopsBeforeTokenExchange(): void
+    {
+        $this->client->disableReboot();
+        self::getContainer()->set(
+            AgentCheckoutPaymentHandlerRegistry::class,
+            new AgentCheckoutPaymentHandlerRegistry([$this->throwingUcpHandler()]),
+        );
+
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
+        $ProductClass->setPrice02((string) ((int) $ProductClass->getPrice02() * 2));
+        $this->entityManager->flush();
+
+        $payload = ['payment' => ['instruments' => [['handler_id' => self::THROWING_HANDLER_ID, 'credential' => ['token' => 'tok_one_shot']]]]];
+        // カーネルを再起動しないと、税率のメモリキャッシュが前のリクエストの EntityManager のエンティティを持ち続ける。
+        self::getContainer()->get(TaxRuleRepository::class)->clearCache();
+        $stopped = $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', $payload);
+        $this->assertSame(['price_changed'], array_column($stopped['messages'] ?? [], 'code'), '交換の失敗ではなく、価格変更の警告だけを返す');
+
+        self::getContainer()->get(TaxRuleRepository::class)->clearCache();
+        $retried = $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', $payload);
+        $this->assertSame(['payment_failed'], array_column($retried['messages'] ?? [], 'code'), '警告が無くなった complete で初めて交換する');
     }
 
     /**
@@ -456,6 +486,7 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
         $this->assertSame('ready_for_complete', $result['status'], '確定せず ready_for_complete のまま');
         $this->assertArrayNotHasKey('order', $result, '受注を確定しない');
         $this->assertContains('warning', array_column($result['messages'] ?? [], 'type'), '価格変更を警告で返す');
+        $this->assertContains('price_changed', array_column($result['messages'] ?? [], 'code'), '数量調整 (quantity_adjusted) と区別する');
         $this->assertGreaterThan($totalBefore, $this->totalOf($result), '再計算した金額を返す');
 
         $completed = $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', []);

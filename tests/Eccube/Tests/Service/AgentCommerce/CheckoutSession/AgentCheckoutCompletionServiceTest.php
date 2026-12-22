@@ -29,6 +29,7 @@ use Eccube\Service\AgentCommerce\AgentCheckoutPurchaseFlowAdapter;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutAddress;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutCompletionService;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutLineItem;
+use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutMessageCode;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutMessageLevel;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutRequest;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutSessionLocker;
@@ -688,45 +689,6 @@ final class AgentCheckoutCompletionServiceTest extends EccubeTestCase
     }
 
     /**
-     * ロック前の事前確認: 使えない handler_id と、中断中のハンドラの切り替えを拒否する. Order の支払方法は変えない.
-     */
-    public function testAssertHandlerSelectableRejectsUnusableHandlerWithoutTouchingOrder(): void
-    {
-        $ProductClass = $this->createPurchasableProductClass('100');
-        $session = $this->createReadySession($ProductClass, 1);
-        $order = $session->getOrder();
-        $this->assertInstanceOf(Order::class, $order);
-        $payment = $order->getPayment();
-
-        $held = $this->stubHandler([PaymentOutcome::requiresAction(['continue_url' => 'https://example.com/3ds'])], null, 'handler_a');
-        $other = $this->stubHandler([PaymentOutcome::authorized('auth_other')], null, 'handler_b');
-        $service = $this->service($held, $other);
-
-        $service->assertHandlerSelectable($session, null);
-        $service->assertHandlerSelectable($session, 'handler_b');
-        $this->assertSame($payment, $order->getPayment(), '確かめるだけで支払方法を書き換えない');
-
-        try {
-            $service->assertHandlerSelectable($session, 'unknown_handler');
-            $this->fail('未登録の handler_id は拒否される');
-        } catch (AgentCheckoutException $e) {
-            $this->assertSame(AgentCheckoutErrorCode::PAYMENT_HANDLER_NOT_FOUND, $e->getErrorCode());
-        }
-
-        $service->complete($session, [], 'handler_a');
-        $this->assertSame(CheckoutSessionStatus::REQUIRES_ACTION, $session->getStatus()?->getId());
-        $service->assertHandlerSelectable($session, 'handler_a');
-
-        try {
-            $service->assertHandlerSelectable($session, 'handler_b');
-            $this->fail('中断中のセッションで別のハンドラへ切り替えることはできない');
-        } catch (AgentCheckoutException $e) {
-            $this->assertSame(AgentCheckoutErrorCode::INVALID_SESSION_STATE, $e->getErrorCode());
-        }
-        $this->assertSame(0, $other->authorizeCount);
-    }
-
-    /**
      * ロック取得時に、セッションだけでなく関連する Order も DB の値で読み直す.
      *
      * 並行リクエストが Order (支払方法等) を変えていても、ロック後の値で判定する。
@@ -795,16 +757,18 @@ final class AgentCheckoutCompletionServiceTest extends EccubeTestCase
         for ($i = 1; $i < 5; ++$i) {
             $result = $service->complete($session, []);
             $this->assertSame(CheckoutSessionStatus::READY, $result->status->getId(), sprintf('%d 回目の失敗までは ready に戻る', $i));
+            $this->assertTrue($result->messages[0]->retryable);
         }
 
         $result = $service->complete($session, []);
         $this->assertSame(CheckoutSessionStatus::CANCELED, $result->status->getId(), '上限 (5 回) に達したら canceled');
         $this->assertCount(2, $result->messages, '上限に達した旨を併せて返す');
+        foreach ($result->messages as $message) {
+            $this->assertSame(AgentCheckoutMessageCode::PAYMENT_FAILED, $message->code);
+            $this->assertFalse($message->retryable, '取り消したセッションでは再試行できない');
+        }
     }
 
-    /**
-     * Order を構築済みの ready なセッションを作る.
-     */
     /**
      * ready の後に販売価格が変わったら、確定せず警告を返し、再計算した金額を受注に反映する (#7219).
      *
@@ -864,6 +828,7 @@ final class AgentCheckoutCompletionServiceTest extends EccubeTestCase
         $this->assertSame(CheckoutSessionStatus::READY, $result->status->getId(), '数量の切り詰めの警告があれば ready に据え置く');
         $this->assertNotInstanceOf(Order::class, $result->order, '確定しない');
         $this->assertContains(AgentCheckoutMessageLevel::WARNING, array_map(static fn ($m) => $m->level, $result->messages), '数量の切り詰めを警告で返す');
+        $this->assertContains(AgentCheckoutMessageCode::LIMITED_AVAILABILITY, array_map(static fn ($m) => $m->code, $result->messages));
         $this->assertSame(0, $handler->authorizeCount, '与信しない');
 
         $order = $session->getOrder();
@@ -871,6 +836,98 @@ final class AgentCheckoutCompletionServiceTest extends EccubeTestCase
         $this->assertSame(1, (int) $order->getProductOrderItems()[0]->getQuantity(), '受注の数量は在庫数へ切り詰められる');
         $this->entityManager->refresh($ProductClass->getProductStock());
         $this->assertSame(1, (int) $ProductClass->getProductStock()->getStock(), '在庫を引き当てない');
+    }
+
+    /**
+     * クレデンシャルは確定を止める判定を終えてから交換する. 警告で止まった後も同じトークンで確定できる.
+     */
+    public function testCredentialIsNotExchangedWhenPriceChanged(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $session = $this->createReadySession($ProductClass, 1);
+        $ProductClass->setPrice02((string) ((int) $ProductClass->getPrice02() * 2));
+        $this->entityManager->flush();
+
+        $exchangeCount = 0;
+        $exchange = static function () use (&$exchangeCount): array {
+            ++$exchangeCount;
+
+            return ['token' => 'tok_exchanged'];
+        };
+        $handler = $this->stubHandler([PaymentOutcome::authorized('auth_1')], PaymentOutcome::completed('cap_1'));
+        $service = $this->service($handler);
+
+        $first = $service->complete($session, [], null, $exchange);
+        $this->assertSame(CheckoutSessionStatus::READY, $first->status->getId());
+        $this->assertSame([AgentCheckoutMessageCode::PRICE_CHANGED], array_map(static fn ($m) => $m->code, $first->messages), '価格変更は数量調整と別のコードで返す');
+        $this->assertSame(0, $exchangeCount, '警告で止まる場合はクレデンシャルを交換しない');
+
+        $second = $service->complete($session, [], null, $exchange);
+        $this->assertSame(CheckoutSessionStatus::COMPLETED, $second->status->getId());
+        $this->assertSame(1, $exchangeCount);
+        $this->assertSame(['token' => 'tok_exchanged'], $handler->receivedPaymentData[0], '交換後の支払データで与信する');
+
+        $service->complete($session, [], null, $exchange);
+        $this->assertSame(1, $exchangeCount, '確定済みセッションへの再送では交換しない');
+    }
+
+    /**
+     * 期限切れのセッションではクレデンシャルを交換しない.
+     */
+    public function testCredentialIsNotExchangedForOverdueSession(): void
+    {
+        $session = $this->createReadySession($this->createPurchasableProductClass('100'), 1);
+        $session->setExpiresAt(new \DateTime('-1 minute'));
+        $this->entityManager->flush();
+
+        $exchangeCount = 0;
+        try {
+            $this->service($this->stubHandler([PaymentOutcome::authorized('auth_1')]))->complete($session, [], null, static function () use (&$exchangeCount): array {
+                ++$exchangeCount;
+
+                return [];
+            });
+            $this->fail('期限切れのセッションは確定できない');
+        } catch (AgentCheckoutException $e) {
+            $this->assertSame(AgentCheckoutErrorCode::INVALID_SESSION_STATE, $e->getErrorCode());
+        }
+        $this->assertSame(0, $exchangeCount);
+    }
+
+    /**
+     * 交換が例外を投げたら与信せずに据え置く. 初回は引当を戻し、再開では中断中の引当を保つ.
+     */
+    public function testCredentialExchangeFailureKeepsStatusAndStockConsistent(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $stock = $ProductClass->getProductStock();
+        $this->assertInstanceOf(ProductStock::class, $stock);
+        $session = $this->createReadySession($ProductClass, 1);
+
+        $handler = $this->stubHandler([
+            PaymentOutcome::requiresAction(['continue_url' => 'https://example.com/3ds']),
+            PaymentOutcome::completed('auth_1'),
+        ]);
+        $service = $this->service($handler);
+        $failing = static fn (): array => throw new \RuntimeException('PSP is unreachable.');
+
+        $result = $service->complete($session, [], null, $failing);
+        $this->assertSame(CheckoutSessionStatus::READY, $result->status->getId());
+        $this->assertSame(AgentCheckoutMessageCode::PAYMENT_FAILED, $result->messages[0]->code);
+        $this->assertSame(0, $handler->authorizeCount, '与信しない');
+        $this->entityManager->refresh($stock);
+        $this->assertSame(100, (int) $stock->getStock(), '初回は引き当てた在庫を戻す');
+
+        $service->complete($session, []);
+        $result = $service->complete($session, [], null, $failing);
+        $this->assertSame(CheckoutSessionStatus::REQUIRES_ACTION, $result->status->getId());
+        $this->entityManager->refresh($stock);
+        $this->assertSame(99, (int) $stock->getStock(), '再開の失敗では中断中の引当を保つ');
+
+        $result = $service->complete($session, []);
+        $this->assertSame(CheckoutSessionStatus::COMPLETED, $result->status->getId(), '再開をやり直せる');
+        $this->entityManager->refresh($stock);
+        $this->assertSame(99, (int) $stock->getStock());
     }
 
     private function createReadySession(ProductClass $ProductClass, int $quantity): CheckoutSession
@@ -956,6 +1013,9 @@ final class AgentCheckoutCompletionServiceTest extends EccubeTestCase
             /** @var array<int, array<string, mixed>> authorize() が受け取った PSP 参照 */
             public array $receivedPaymentReferences = [];
 
+            /** @var array<int, array<string, mixed>> authorize() が受け取った支払データ */
+            public array $receivedPaymentData = [];
+
             /**
              * @param array<int, PaymentOutcome|\Throwable> $authorizeOutcomes
              */
@@ -971,6 +1031,7 @@ final class AgentCheckoutCompletionServiceTest extends EccubeTestCase
                 $outcome = $this->authorizeOutcomes[$this->authorizeCount] ?? $this->authorizeOutcomes[array_key_last($this->authorizeOutcomes)];
                 ++$this->authorizeCount;
                 $this->receivedPaymentReferences[] = $paymentReference;
+                $this->receivedPaymentData[] = $paymentData;
 
                 if ($outcome instanceof \Throwable) {
                     throw $outcome;

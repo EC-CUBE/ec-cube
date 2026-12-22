@@ -192,23 +192,13 @@ class UcpCheckoutController extends AbstractController
                 // エージェントが選んだ決済ハンドラ (payment.instruments[].handler_id)。対応する Payment の割り当ては、
                 // 状態機械がセッションのロック後の Order に対して行う (sort_no 非依存。ロック前の Order には割り当てない)。
                 $handlerId = $this->extractHandlerId($payload);
-                // クレデンシャルの交換は巻き戻らない (ワンショットのトークンは再償還できない)。使えない handler_id は
-                // 交換の前に拒否する。ロック前の判定なので、ロック後の判定 (complete 内) が引き続き権威を持つ。
-                $this->completionService->assertHandlerSelectable($session, $handlerId);
-                // UCP は payment.instruments[].handler_id で決済ハンドラを解決し、クレデンシャルを
-                // ゲートウェイトークンへ交換する。交換後の中立データを状態機械へ渡す。
-                $paymentData = $this->resolvePaymentData($payload);
-                if ($paymentData === null) {
-                    // ハンドラが契約に反して例外を投げた。状態機械は未実行 = 在庫引当もステータス遷移も
-                    // 起きていないため、セッションを据え置いたままビジネス系エラーで返し再試行を許す。
-                    return ['status' => 200, 'body' => $this->mapper->buildResponseFromOrder($session, $order, $this->messageMapper->toUcpMessages([
-                        new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, 'The payment credential could not be processed.', AgentCheckoutMessageCode::PAYMENT_FAILED),
-                    ]))];
-                }
+                // クレデンシャルの交換 (ワンショットのトークンは再償還できない) は、状態機械が状態・期限・見積の警告を
+                // 判定し終えて与信する直前に行う。警告で止まった場合に、同じトークンで再 complete できるようにする。
+                $exchangeCredential = $this->credentialExchange($payload, $handlerId);
                 // complete は「中断→再開」状態機械 (#6777)。追加認証 (3DS/escalation) は
                 // エラーでなく requires_action 等の中間状態として返る。在庫引当の保持/回収・
                 // トランザクション境界・与信→売上→確定の順序は CompletionService が担う。
-                $result = $this->completionService->complete($session, $paymentData, $handlerId);
+                $result = $this->completionService->complete($session, [], $handlerId, $exchangeCredential);
             } catch (AgentCheckoutException $e) {
                 return $this->protocolError(422, $e->getErrorCode()->value, $e->getMessage());
             }
@@ -306,47 +296,26 @@ class UcpCheckoutController extends AbstractController
     }
 
     /**
-     * payment.instruments[].handler_id で UCP 決済ハンドラを解決し、クレデンシャルをゲートウェイ
-     * トークンへ交換した中立データを返す.
+     * payment.instruments[].handler_id の UCP 決済ハンドラで、クレデンシャルをゲートウェイトークンへ
+     * 交換する処理を返す (ここでは交換しない).
      *
-     * 与信/売上 (authorize/capture) は状態機械 (CompletionService) が実行するため、ここでは交換のみ行う。
-     * ハンドラ未登録 (代引・無償等) の場合は空配列を返し、状態機械が与信不要として確定する。
-     *
-     * `exchangePaymentToken()` は状態機械の**外側**の呼び出しなので、CompletionService が
-     * authorize/capture に対して持つ例外の砦が効かない。契約上ハンドラは投げてはならない
-     * ({@link \Eccube\Service\AgentCommerce\Payment\UcpPaymentHandlerInterface::exchangePaymentToken()})
-     * が、破られたときに HTTP 500 を返さないようここで捕捉し、呼び出し側がビジネス系エラーへ
-     * 写像できるよう null を返す。
-     *
-     * 捕捉対象はハンドラ呼び出しに限る。handler_id の重複登録 ({@link AgentCheckoutPaymentHandlerRegistry}
-     * が投げる `\RuntimeException`) はデプロイ不備であり、ビジネス系エラーに丸めず伝播させる。
+     * 交換・与信・売上のいずれも状態機械 (CompletionService) が実行し、ハンドラの例外もそこで捕捉する。
+     * ハンドラ未指定・未登録の場合は null を返す。
      *
      * @param array<string, mixed> $payload
      *
-     * @return array<string, mixed>|null 交換後の支払データ。ハンドラが例外を投げた場合は null
+     * @return (\Closure(): array<string, mixed>)|null
      */
-    private function resolvePaymentData(array $payload): ?array
+    private function credentialExchange(array $payload, ?string $handlerId): ?\Closure
     {
-        $handlerId = $this->extractHandlerId($payload);
-        if ($handlerId === null) {
-            return [];
-        }
-
-        $handler = $this->paymentHandlerRegistry->resolveUcpByHandlerId($handlerId);
+        $handler = $handlerId !== null ? $this->paymentHandlerRegistry->resolveUcpByHandlerId($handlerId) : null;
         if ($handler === null) {
-            return [];
-        }
-
-        $instrument = $payload['payment']['instruments'][0] ?? [];
-        $credential = is_array($instrument['credential'] ?? null) ? $instrument['credential'] : [];
-
-        try {
-            return $handler->exchangePaymentToken($credential);
-        } catch (\Throwable $e) {
-            log_error('The UCP payment handler threw during exchangePaymentToken.', ['exception' => $e, 'handler_id' => $handlerId]);
-
             return null;
         }
+
+        $credential = $payload['payment']['instruments'][0]['credential'] ?? null;
+
+        return static fn (): array => $handler->exchangePaymentToken(is_array($credential) ? $credential : []);
     }
 
     /**

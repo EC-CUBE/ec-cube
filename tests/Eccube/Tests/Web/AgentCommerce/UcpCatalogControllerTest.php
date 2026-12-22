@@ -108,7 +108,7 @@ final class UcpCatalogControllerTest extends AbstractWebTestCase
     public function testCachedSearchIsNotSharedAcrossHosts(): void
     {
         $search = function (string $host): string {
-            $this->client->request(Request::METHOD_POST, '/catalog/search', [], [], [
+            $this->client->request(Request::METHOD_POST, $this->generateUrl('agent_ucp_catalog_search'), [], [], [
                 'CONTENT_TYPE' => 'application/json',
                 'HTTP_HOST' => $host,
             ], '{}');
@@ -129,7 +129,7 @@ final class UcpCatalogControllerTest extends AbstractWebTestCase
         $cache = static::getContainer()->get(UcpCatalogCache::class);
         $key = $cache->buildKey('search', UcpCatalogCache::searchParams(null, 10, 0));
 
-        $this->client->request(Request::METHOD_POST, '/catalog/search', [], [], ['CONTENT_TYPE' => 'application/json'], '{ "pagination" : { "limit" : 10 } }');
+        $this->client->request(Request::METHOD_POST, $this->generateUrl('agent_ucp_catalog_search'), [], [], ['CONTENT_TYPE' => 'application/json'], '{ "pagination" : { "limit" : 10 } }');
         $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
 
         $this->assertNotNull($cache->get($key), '空ボディと同じ正規化キーへ格納される');

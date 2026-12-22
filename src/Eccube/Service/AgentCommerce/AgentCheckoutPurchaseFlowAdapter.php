@@ -31,6 +31,11 @@ use Eccube\Service\AgentCommerce\Exception\AgentCheckoutErrorCode;
 use Eccube\Service\AgentCommerce\Exception\AgentCheckoutException;
 use Eccube\Service\AgentCommerce\Payment\AgentPaymentMethodResolverInterface;
 use Eccube\Service\OrderHelper;
+use Eccube\Service\PurchaseFlow\Processor\DeliveryFeeChangeValidator;
+use Eccube\Service\PurchaseFlow\Processor\PaymentChargeChangeValidator;
+use Eccube\Service\PurchaseFlow\Processor\PriceChangeValidator;
+use Eccube\Service\PurchaseFlow\Processor\TaxRateChangeValidator;
+use Eccube\Service\PurchaseFlow\ProcessResult;
 use Eccube\Service\PurchaseFlow\PurchaseContext;
 use Eccube\Service\PurchaseFlow\PurchaseFlow;
 use Eccube\Service\PurchaseFlow\PurchaseFlowResult;
@@ -193,16 +198,32 @@ class AgentCheckoutPurchaseFlowAdapter
         $result = $flow($context);
 
         // PurchaseFlow の結果は自由文のため理由を細分化できない。ItemHolder 由来のエラーは検証失敗の
-        // 総称 INVALID、ItemValidator 由来の警告は数量調整等の LIMITED_AVAILABILITY を付す。
+        // 総称 INVALID を付す。警告は返した Validator で金額の変更と数量調整等を分ける。
         $messages = [];
         foreach ($result->getErrors() as $error) {
             $messages[] = new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, (string) $error->getMessage(), AgentCheckoutMessageCode::INVALID);
         }
         foreach ($result->getWarning() as $warning) {
-            $messages[] = new AgentCheckoutMessage(AgentCheckoutMessageLevel::WARNING, (string) $warning->getMessage(), AgentCheckoutMessageCode::LIMITED_AVAILABILITY);
+            $messages[] = new AgentCheckoutMessage(AgentCheckoutMessageLevel::WARNING, (string) $warning->getMessage(), $this->warningCodeFor($warning));
         }
 
         return $messages;
+    }
+
+    /**
+     * 警告を返した Validator から理由コードを決める.
+     *
+     * 金額の変更以外 (在庫・販売制限・販売終了等) は、数量を減らす・0 にする調整のため LIMITED_AVAILABILITY とする。
+     */
+    private function warningCodeFor(ProcessResult $warning): AgentCheckoutMessageCode
+    {
+        return match ($warning->getClass()) {
+            PriceChangeValidator::class,
+            DeliveryFeeChangeValidator::class,
+            PaymentChargeChangeValidator::class,
+            TaxRateChangeValidator::class => AgentCheckoutMessageCode::PRICE_CHANGED,
+            default => AgentCheckoutMessageCode::LIMITED_AVAILABILITY,
+        };
     }
 
     /**

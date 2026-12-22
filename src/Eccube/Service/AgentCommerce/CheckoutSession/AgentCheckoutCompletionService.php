@@ -66,13 +66,13 @@ use Psr\Log\LoggerInterface;
  * ## ハンドラ例外の砦 (範囲)
  *
  * 漏れた例外を FAILED へ写像し、決済失敗が HTTP 500 になって在庫回収もステータス遷移も
- * 行われない事態を防ぐ。**対象は {@link authorize()} と {@link capture()} の 2 呼び出しに限る**。
+ * 行われない事態を防ぐ。**対象は {@link authorize()} と {@link capture()} の 2 呼び出し**と、
+ * クレデンシャルの交換 ({@link complete()} の `$exchangeCredential`)。交換の失敗は与信を試みていないため
+ * FAILED には写像せず、引当を戻してステータスを据え置く。
  * 範囲外は以下のとおり:
  *
  * - `supports()` / `getHandlerId()` — ハンドラ解決時に呼ぶ純粋な述語。投げれば 500 になるため
  *   {@link AgentCheckoutPaymentHandlerInterface} 側で「投げないこと」を契約としている。
- * - `UcpPaymentHandlerInterface::exchangePaymentToken()` — 状態機械の外 (controller) で呼ばれるため、
- *   砦も controller 側にある。
  * - `AgentCheckoutPurchaseFlowAdapter` の prepare/commit/rollback — コア内部の呼び出しであり、
  *   例外はトランザクションごと巻き戻して伝播させる。**capture 成功後に commit が失敗した場合、
  *   保持した PSP 参照も巻き戻る**点は既知の制約 (回復には PSP 側の照会が要る)。
@@ -118,12 +118,15 @@ class AgentCheckoutCompletionService
      *
      * @param array<string, mixed> $paymentData 決済の中立表現 (再開時は authentication_result 等を含む)
      * @param string|null          $handlerId   エージェントが選んだ決済ハンドラ (指定時はロック後の Order に支払方法を割り当てる)
+     * @param (\Closure(): array<string, mixed>)|null $exchangeCredential 与信の直前にクレデンシャルを交換し、支払データを返す
+     *                                (指定時は $paymentData の代わりに使う)。ワンショットのトークンは交換すると
+     *                                使えなくなるため、状態・期限・見積の警告で止まる場合には呼ばない
      *
      * @throws AgentCheckoutException 確定不能な状態 (終端・期限切れ・未確定・Order 未生成・決済ハンドラ不一致等)
      */
-    public function complete(CheckoutSession $session, array $paymentData, ?string $handlerId = null): AgentCheckoutCompletionResult
+    public function complete(CheckoutSession $session, array $paymentData, ?string $handlerId = null, ?\Closure $exchangeCredential = null): AgentCheckoutCompletionResult
     {
-        $result = $this->locker->transactional($session, function (CheckoutSession $session) use ($paymentData, $handlerId): ?AgentCheckoutCompletionResult {
+        $result = $this->locker->transactional($session, function (CheckoutSession $session) use ($paymentData, $handlerId, $exchangeCredential): ?AgentCheckoutCompletionResult {
             if ($this->terminator->isOverdue($session)) {
                 // 期限切れの回収 (在庫の解放と expired への遷移) はコミットさせ、その後でエラーを返す。
                 $this->terminator->expire($session);
@@ -131,7 +134,7 @@ class AgentCheckoutCompletionService
                 return null;
             }
 
-            return $this->completeLocked($session, $paymentData, $handlerId);
+            return $this->completeLocked($session, $paymentData, $handlerId, $exchangeCredential);
         });
 
         if ($result === null) {
@@ -139,51 +142,6 @@ class AgentCheckoutCompletionService
         }
 
         return $result;
-    }
-
-    /**
-     * 指定の handler_id でこのセッションを確定できるかを、ロックを取る前に確かめる.
-     *
-     * ワンショットのクレデンシャルをゲートウェイトークンへ交換する前に、使えない handler_id を拒否するための
-     * 事前確認 (交換の結果はトランザクションの外にあり巻き戻らない)。判定に使う Order と状態はロック前に
-     * 読んだものなので、並行する update で変わり得る。権威ある判定は {@link complete()} がロック後に行う。
-     * Order の支払方法は書き換えない (確かめるだけ)。
-     *
-     * @throws AgentCheckoutException 指定の handler_id に対応する支払方法が無い、または再開時にハンドラを切り替えようとした
-     */
-    public function assertHandlerSelectable(CheckoutSession $session, ?string $handlerId): void
-    {
-        if ($handlerId === null) {
-            return;
-        }
-
-        $isResume = in_array($session->getStatus()?->getId(), AgentCheckoutSessionTerminator::HELD_STATUSES, true);
-        $heldHandlerId = $isResume ? $this->heldHandlerId($session) : null;
-        if ($heldHandlerId !== null) {
-            if ($handlerId !== $heldHandlerId) {
-                throw $this->handlerSwitchRejected($heldHandlerId);
-            }
-
-            return;
-        }
-
-        $order = $session->getOrder();
-        if ($order === null) {
-            return;
-        }
-
-        $payment = $order->getPayment();
-        $paymentMethod = $order->getPaymentMethod();
-        try {
-            $resolved = $this->paymentMethodResolver->resolve($order, $handlerId);
-        } finally {
-            $order->setPayment($payment);
-            $order->setPaymentMethod($paymentMethod);
-        }
-
-        if ($resolved === null) {
-            throw $this->handlerNotFound($handlerId);
-        }
     }
 
     /**
@@ -207,9 +165,10 @@ class AgentCheckoutCompletionService
     /**
      * ロック取得後の complete 本体.
      *
-     * @param array<string, mixed> $paymentData
+     * @param array<string, mixed>                     $paymentData
+     * @param (\Closure(): array<string, mixed>)|null $exchangeCredential
      */
-    private function completeLocked(CheckoutSession $session, array $paymentData, ?string $handlerId): AgentCheckoutCompletionResult
+    private function completeLocked(CheckoutSession $session, array $paymentData, ?string $handlerId, ?\Closure $exchangeCredential): AgentCheckoutCompletionResult
     {
         $statusId = $session->getStatus()?->getId();
 
@@ -244,7 +203,7 @@ class AgentCheckoutCompletionService
         $handler = $this->resolveHandler($session, $order, $handlerId, $isResume);
         $member = $this->customerResolver->resolve($session);
 
-        return $this->runStateMachine($session, $order, $member, $paymentData, $isResume, $handler);
+        return $this->runStateMachine($session, $order, $member, $paymentData, $isResume, $handler, $exchangeCredential);
     }
 
     /**
@@ -304,9 +263,10 @@ class AgentCheckoutCompletionService
     /**
      * 状態機械の本体 (トランザクション内で実行される).
      *
-     * @param array<string, mixed> $paymentData
+     * @param array<string, mixed>                     $paymentData
+     * @param (\Closure(): array<string, mixed>)|null $exchangeCredential
      */
-    private function runStateMachine(CheckoutSession $session, Order $order, ?Customer $member, array $paymentData, bool $isResume, ?AgentCheckoutPaymentHandlerInterface $handler): AgentCheckoutCompletionResult
+    private function runStateMachine(CheckoutSession $session, Order $order, ?Customer $member, array $paymentData, bool $isResume, ?AgentCheckoutPaymentHandlerInterface $handler, ?\Closure $exchangeCredential): AgentCheckoutCompletionResult
     {
         // 決済ハンドラが無い支払方法で確定してよいのは、決済処理を伴わないもの (本体の Cash) と 0 円の受注だけ。
         // Web 専用の決済プラグイン (クレジットカード等) もハンドラを持たないため、無条件に確定すると
@@ -347,6 +307,18 @@ class AgentCheckoutCompletionService
             }
 
             return $this->commitOrder($session, $order, $member);
+        }
+
+        // クレデンシャルの交換は巻き戻らない (ワンショットのトークンは再償還できない)。上の判定で止まった
+        // セッションが同じトークンで再 complete できるよう、与信の直前まで遅らせる。
+        if ($exchangeCredential !== null) {
+            try {
+                $paymentData = $exchangeCredential();
+            } catch (\Throwable $e) {
+                $this->logger->error('The agent payment handler threw during the credential exchange.', ['exception' => $e, 'order_no' => $order->getOrderNo(), 'handler_id' => $handler->getHandlerId()]);
+
+                return $this->abortBeforeAuthorize($session, $order, $member, $isResume);
+            }
         }
 
         // 再開 complete (REQUIRES_ACTION / IN_PROGRESS) でのみ、中断時に保持した PSP 参照を渡す。
@@ -492,6 +464,22 @@ class AgentCheckoutCompletionService
     }
 
     /**
+     * 与信の前に支払データを得られなかったとき: ステータスを据え置き、再試行を許す.
+     *
+     * 初回 complete ではこのリクエストの引当を戻す。再開では、中断中の取引のために保持している引当なので戻さない。
+     */
+    private function abortBeforeAuthorize(CheckoutSession $session, Order $order, ?Customer $member, bool $isResume): AgentCheckoutCompletionResult
+    {
+        if (!$isResume) {
+            $this->purchaseFlowAdapter->rollback($order, $member);
+        }
+
+        return new AgentCheckoutCompletionResult($this->requireCurrentStatus($session), null, [
+            new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, 'The payment credential could not be processed.', AgentCheckoutMessageCode::PAYMENT_FAILED),
+        ]);
+    }
+
+    /**
      * 決済失敗時: 引当を rollback し、再試行可否でステータスを分岐する.
      *
      * retryable (card declined 等) は ready に戻して再 complete を許し、unrecoverable は canceled とする。
@@ -518,16 +506,39 @@ class AgentCheckoutCompletionService
         // 在庫は回収済みのため、中断時に設定した在庫確保期限は外す (ready のまま期限切れ回収の対象にしない)。
         $session->setExpiresAt();
 
-        $messages = [new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, $this->errorMessageFor($outcome))];
-        if ($exhausted && $outcome->retryable) {
-            $messages[] = new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, 'The maximum number of payment attempts for this checkout session has been reached. Start a new checkout session.');
-        }
-
         // セッションを取り消した場合 (再試行不能な失敗・試行回数の上限) は、同じセッションへの再 complete では解消しない。
         $retryable = $outcome->retryable && !$exhausted;
         $messages = [new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, $this->errorMessageFor($outcome), AgentCheckoutMessageCode::PAYMENT_FAILED, $retryable)];
         if ($exhausted && $outcome->retryable) {
             $messages[] = new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, 'The maximum number of payment attempts for this checkout session has been reached. Start a new checkout session.', AgentCheckoutMessageCode::PAYMENT_FAILED, $retryable);
+        }
+
+        return new AgentCheckoutCompletionResult($session->getStatus() ?? $this->requireStatus($statusId), null, $messages);
+    }
+
+    /**
+     * 与信失敗の回数を metadata に記録し、記録後の回数を返す.
+     */
+    private function countPaymentFailure(CheckoutSession $session): int
+    {
+        $metadata = $session->getMetadata() ?? [];
+        $failures = (int) ($metadata[self::PAYMENT_FAILURES_METADATA_KEY] ?? 0) + 1;
+        $metadata[self::PAYMENT_FAILURES_METADATA_KEY] = $failures;
+        $session->setMetadata($metadata);
+
+        return $failures;
+    }
+
+    /**
+     * 決済ハンドラ無しで確定してよい受注か (本体の Cash の支払方法、または支払総額 0 円).
+     *
+     * Cash を継承したプラグインの支払方法は対象にしない。継承先が決済処理を持たない保証が無いため
+     * (fail-closed)。エージェント経路で扱う場合は、その支払方法に対応する決済ハンドラを登録する。
+     */
+    private function isSettledWithoutHandler(Order $order): bool
+    {
+        if ($order->getPayment()?->getMethodClass() === Cash::class) {
+            return true;
         }
 
         return bccomp($order->getPaymentTotal(), '0', 2) === 0;
