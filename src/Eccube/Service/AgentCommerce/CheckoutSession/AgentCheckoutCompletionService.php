@@ -523,32 +523,11 @@ class AgentCheckoutCompletionService
             $messages[] = new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, 'The maximum number of payment attempts for this checkout session has been reached. Start a new checkout session.');
         }
 
-        return new AgentCheckoutCompletionResult($session->getStatus() ?? $this->requireStatus($statusId), null, $messages);
-    }
-
-    /**
-     * 与信失敗の回数を metadata に記録し、記録後の回数を返す.
-     */
-    private function countPaymentFailure(CheckoutSession $session): int
-    {
-        $metadata = $session->getMetadata() ?? [];
-        $failures = (int) ($metadata[self::PAYMENT_FAILURES_METADATA_KEY] ?? 0) + 1;
-        $metadata[self::PAYMENT_FAILURES_METADATA_KEY] = $failures;
-        $session->setMetadata($metadata);
-
-        return $failures;
-    }
-
-    /**
-     * 決済ハンドラ無しで確定してよい受注か (本体の Cash の支払方法、または支払総額 0 円).
-     *
-     * Cash を継承したプラグインの支払方法は対象にしない。継承先が決済処理を持たない保証が無いため
-     * (fail-closed)。エージェント経路で扱う場合は、その支払方法に対応する決済ハンドラを登録する。
-     */
-    private function isSettledWithoutHandler(Order $order): bool
-    {
-        if ($order->getPayment()?->getMethodClass() === Cash::class) {
-            return true;
+        // セッションを取り消した場合 (再試行不能な失敗・試行回数の上限) は、同じセッションへの再 complete では解消しない。
+        $retryable = $outcome->retryable && !$exhausted;
+        $messages = [new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, $this->errorMessageFor($outcome), AgentCheckoutMessageCode::PAYMENT_FAILED, $retryable)];
+        if ($exhausted && $outcome->retryable) {
+            $messages[] = new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, 'The maximum number of payment attempts for this checkout session has been reached. Start a new checkout session.', AgentCheckoutMessageCode::PAYMENT_FAILED, $retryable);
         }
 
         return bccomp($order->getPaymentTotal(), '0', 2) === 0;

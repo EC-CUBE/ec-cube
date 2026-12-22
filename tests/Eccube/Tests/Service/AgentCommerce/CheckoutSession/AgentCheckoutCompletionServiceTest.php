@@ -367,6 +367,7 @@ final class AgentCheckoutCompletionServiceTest extends EccubeTestCase
         $this->assertSame(CheckoutSessionStatus::READY, $result->status->getId(), 'retryable な決済失敗は ready に戻す (再 complete 可)');
         $this->assertNotInstanceOf(Order::class, $result->order, '失敗時は Order を確定しない');
         $this->assertNotEmpty($result->messages, '決済失敗はビジネス系メッセージで返る');
+        $this->assertTrue($result->messages[0]->retryable, 'ready へ戻した決済失敗は再 complete で解消し得る');
 
         $this->entityManager->refresh($stock);
         $this->assertInstanceOf(ProductStock::class, $stock);
@@ -382,6 +383,8 @@ final class AgentCheckoutCompletionServiceTest extends EccubeTestCase
         $result = $this->service($handler)->complete($session, []);
 
         $this->assertSame(CheckoutSessionStatus::CANCELED, $result->status->getId(), 'unrecoverable な決済失敗は canceled');
+        $this->assertCount(1, $result->messages);
+        $this->assertFalse($result->messages[0]->retryable, '取り消したセッションへの再試行では解消しないため、メッセージも再試行不能とする');
     }
 
     public function testCompletedSessionIsIdempotentOnReplay(): void

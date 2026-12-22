@@ -148,6 +148,7 @@ final class AcpCheckoutControllerTest extends EccubeTestCase
         $got = $this->getJson('/acp/checkout_sessions/'.$sessionId);
         $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), 'get は 200');
         $this->assertSame($sessionId, $got['id']);
+        $this->assertStringContainsString('"capabilities":{}', (string) $this->client->getResponse()->getContent(), 'capabilities MUST serialize as {} (object) on GET too');
 
         $completed = $this->postJson('/acp/checkout_sessions/'.$sessionId.'/complete', []);
         $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
@@ -155,6 +156,11 @@ final class AcpCheckoutControllerTest extends EccubeTestCase
         $this->assertArrayHasKey('order', $completed, 'complete 後は order を含む');
         $this->assertNotEmpty($completed['order']['id']);
         $this->assertSame($sessionId, $completed['order']['checkout_session_id']);
+
+        // 受注確定後の GET (Order から組み立てる分岐) も同じ正規化を通る。
+        $this->getJson('/acp/checkout_sessions/'.$sessionId);
+        $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->assertStringContainsString('"capabilities":{}', (string) $this->client->getResponse()->getContent(), 'capabilities MUST serialize as {} (object) on GET of a completed session too');
     }
 
     public function testCreateWithoutAddressIsNotReadyForPayment(): void
@@ -282,6 +288,10 @@ final class AcpCheckoutControllerTest extends EccubeTestCase
 
         $this->assertSame($first['id'], $second['id'], 'MUST NOT re-execute: 同一キー+同一内容は同じセッションをリプレイ');
         $this->assertSame('true', $this->client->getResponse()->headers->get('Idempotent-Replayed'), 'リプレイは Idempotent-Replayed: true を付す (SHOULD)');
+
+        // リプレイ本文は DB の json 列 (assoc decode) から戻るため、空の capabilities が [] に退行しやすい。
+        // CheckoutSessionBase.capabilities は object 必須なので、生 JSON で {} を保証する。
+        $this->assertStringContainsString('"capabilities":{}', (string) $this->client->getResponse()->getContent(), 'capabilities MUST serialize as {} (object) on replayed responses too');
     }
 
     public function testIdempotencyConflictReturns422(): void
