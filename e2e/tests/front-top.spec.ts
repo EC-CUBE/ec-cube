@@ -74,6 +74,7 @@ test.describe('Front Top Page (EF01)', () => {
     const dotCount = await dots.count();
     expect(dotCount).toBeGreaterThan(1);
     expect(dotCount).toBe(await slides.count());
+    await expect(dots.last().locator('button')).toHaveAttribute('aria-label', String(dotCount));
 
     // 末尾のドットをクリックすると, そのスライドへ切り替わる
     await dots.last().locator('button').click();

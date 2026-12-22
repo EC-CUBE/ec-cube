@@ -125,6 +125,7 @@ file that was distributed with this source code.
                 }
                 var btn = document.createElement('button');
                 btn.type = 'button';
+                btn.setAttribute('aria-label', String(i + 1));
                 btn.addEventListener('click', function() {
                     go(i);
                 });
