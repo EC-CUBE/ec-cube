@@ -51,4 +51,22 @@ test.describe('Admin Store (EA10)', () => {
     // 閉じた後にバックドロップが残留しないこと
     await expect(page.locator('.modal-backdrop')).toHaveCount(0);
   });
+
+  test('store_authkey_captcha_error - EA1001-UC01-T03', async ({ page }) => {
+    // 認証キーの発行 API は外部のサーバーのため, 画像認証の失敗 (400) を返す応答に差し替える
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+    await page.route('**/captcha?*', (route) => route.fulfill({ status: 200, headers: cors, contentType: 'image/png', body: '' }));
+    await page.route('**/api_key', (route) => route.fulfill({ status: 400, headers: cors, contentType: 'application/json', body: '{}' }));
+
+    await page.goto(`/${adminRoute}/store/plugin/authentication_setting`);
+    await expect(page.locator('.c-pageTitle__titles')).toContainText('認証キー設定');
+    await page.locator('button[data-bs-target="#authentication_key_confirm"]').click();
+    await page.locator('#proceed_to_captcha').click();
+    await expect(page.locator('#captcha')).toBeVisible();
+    await expect(page.locator('#captcha_error')).toBeHidden();
+
+    await page.locator('#captcha_text').fill('wrong');
+    await page.locator('#generate_key').click();
+    await expect(page.locator('#captcha_error')).toBeVisible();
+  });
 });

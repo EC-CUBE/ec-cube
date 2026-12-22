@@ -81,7 +81,7 @@ file that was distributed with this source code.
                     });
                 }
                 if (res.status === 400) {
-                    document.getElementById('captcha_error').style.display = '';
+                    document.getElementById('captcha_error').style.display = 'block';
                     refreshCaptchaImage();
                 } else {
                     alert('{{ 'admin.common.system_error'|trans }}');
