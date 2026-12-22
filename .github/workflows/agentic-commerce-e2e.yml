@@ -109,10 +109,18 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
-          # 追加拡張は指定しない (必要な拡張は setup-php 既定で揃う)。共有レンタルサーバー相当の環境を
-          # 再現するため sodium は意図的に外す: composer.json の config.platform.ext-sodium だけで
-          # api44 (lcobucci/jwt の ext-sodium 要求) が導入でき、実行時も RSA/openssl 経路で動作することを
-          # 検証する (#6827)。redis も本 E2E は FilesystemAdapter のため未使用。
+          # 共有レンタルサーバー相当の環境を再現するため sodium を無効にする: composer.json の
+          # config.platform.ext-sodium だけで api44 (lcobucci/jwt の ext-sodium 要求) が導入でき、
+          # 実行時も RSA/openssl 経路で動作することを検証する (#6827)。sodium は setup-php の既定で
+          # 有効なため、一覧から外すだけでは無効にならない。`:` を付けて明示的に無効にする。
+          # redis も本 E2E は FilesystemAdapter のため未使用。
+          extensions: :sodium
+
+      - name: Assert ext-sodium is disabled
+        run: |
+          if php -r 'exit(extension_loaded("sodium") ? 0 : 1);'; then
+            echo 'ext-sodium is still loaded'; exit 1
+          fi
 
       - name: Initialize Composer
         uses: ./.github/actions/composer
@@ -298,10 +306,18 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
-          # 追加拡張は指定しない (必要な拡張は setup-php 既定で揃う)。共有レンタルサーバー相当の環境を
-          # 再現するため sodium は意図的に外す: composer.json の config.platform.ext-sodium だけで
-          # api44 (lcobucci/jwt の ext-sodium 要求) が導入でき、実行時も RSA/openssl 経路で動作することを
-          # 検証する (#6827)。redis も本 E2E は FilesystemAdapter のため未使用。
+          # 共有レンタルサーバー相当の環境を再現するため sodium を無効にする: composer.json の
+          # config.platform.ext-sodium だけで api44 (lcobucci/jwt の ext-sodium 要求) が導入でき、
+          # 実行時も RSA/openssl 経路で動作することを検証する (#6827)。sodium は setup-php の既定で
+          # 有効なため、一覧から外すだけでは無効にならない。`:` を付けて明示的に無効にする。
+          # redis も本 E2E は FilesystemAdapter のため未使用。
+          extensions: :sodium
+
+      - name: Assert ext-sodium is disabled
+        run: |
+          if php -r 'exit(extension_loaded("sodium") ? 0 : 1);'; then
+            echo 'ext-sodium is still loaded'; exit 1
+          fi
 
       - name: Initialize Composer
         uses: ./.github/actions/composer
