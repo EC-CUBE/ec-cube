@@ -94,7 +94,7 @@ file that was distributed with this source code.
         lastRow.querySelector(formIdPrefix + index + '_point_rate').value = point_rate;
 
         bootstrap.Modal.getInstance(document.getElementById('addProduct'))?.hide();
-        document.getElementById('form1').submit();
+        eccube.submitForm(document.getElementById('form1'));
 
         return false;
     }

@@ -162,6 +162,13 @@ file that was distributed with this source code.
                 index = row.replace(formIdPrefix, '');
             }
 
+            // 送信後に data-link の要素へページ内リンクさせる
+            function submitWithLink(link) {
+                var form = document.getElementById('form1');
+                form.action = '#' + link;
+                eccube.submitForm(form);
+            }
+
             // 商品削除 (動的に追加される .delete のため delegate)
             document.addEventListener('click', function(e) {
                 var target = e.target.closest('.delete');
@@ -169,8 +176,9 @@ file that was distributed with this source code.
                 var tr = target.closest('tr');
                 if (tr) tr.remove();
                 index--;
+                // 購入処理中・決済処理中の受注では #calculate が disabled でクリックが発火しないため, 直接送信する
                 var calc = document.getElementById('calculate');
-                if (calc) calc.click();
+                if (calc) submitWithLink(calc.dataset.link);
             });
 
             // 計算結果の更新が押されたらページ内リンクさせる
@@ -179,9 +187,7 @@ file that was distributed with this source code.
                     if (this.dataset.link) {
                         // type="submit" なボタン (#calculate 等) のネイティブ submit を抑止
                         e.preventDefault();
-                        var form = document.getElementById('form1');
-                        form.action = '#' + this.dataset.link;
-                        form.submit();
+                        submitWithLink(this.dataset.link);
                     }
                 });
             });
@@ -251,7 +257,7 @@ file that was distributed with this source code.
                     hidden.name = 'mode';
                     hidden.value = 'register';
                     form.appendChild(hidden);
-                    form.submit();
+                    eccube.submitForm(form);
                 });
                 targets.forEach(function(target) {
                     target.addEventListener('click', function(e) {

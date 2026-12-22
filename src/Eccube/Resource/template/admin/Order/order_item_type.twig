@@ -35,7 +35,7 @@ file that was distributed with this source code.
         bootstrap.Modal.getInstance(document.getElementById('addOrderItemType'))?.hide();
 
         // 再計算のためsubmit.
-        document.getElementById('form1').submit();
+        eccube.submitForm(document.getElementById('form1'));
 
         return false;
     }

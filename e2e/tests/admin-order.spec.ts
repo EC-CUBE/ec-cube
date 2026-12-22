@@ -601,4 +601,95 @@ test.describe('Admin Order (EA04)', () => {
 
     expect(errors).toEqual([]);
   });
+
+  // 受注登録は必須項目が空のまま開く. 入力チェックで送信が止まらないことも合わせて確認する
+  for (const { label, openModal, addButton } of [
+    {
+      label: 'その他明細',
+      openModal: async (page: import('@playwright/test').Page) => {
+        await page.locator('a[data-bs-target="#addOrderItemType"]').click();
+      },
+      addButton: '#searchOrderItemTypeList button',
+    },
+    {
+      label: '商品',
+      openModal: async (page: import('@playwright/test').Page) => {
+        await page.locator('#orderItem a.add').click();
+        await page.locator('#admin_search_product_id').fill('チェリーアイスサンド');
+        await page.locator('#searchProductModalButton').click();
+      },
+      addButton: '#searchProductModalList table button',
+    },
+  ]) {
+    test(`order_受注登録 ${label}の追加ボタンを連打しても明細は 1 行だけ増える`, async ({ page }) => {
+      await page.goto(`/${adminRoute}/order/new`);
+      await page.waitForLoadState('load');
+      const rows = page.locator('#table-form-field > tbody > tr');
+      await expect(rows).toHaveCount(0);
+
+      await openModal(page);
+      const button = page.locator(addButton).first();
+      await expect(button).toBeVisible();
+
+      // 1 回目の送信で画面が切り替わる前に 2 回目を押すため, 続けてクリックする
+      await Promise.all([
+        page.waitForEvent('load'),
+        button.evaluate((el: HTMLButtonElement) => {
+          el.click();
+          el.click();
+        }),
+      ]);
+      await expect(rows).toHaveCount(1);
+    });
+  }
+
+  test('order_受注編集 明細を追加したときもポイント明細の金額が利用ポイントに合わせて更新される', async ({ page }) => {
+    // 会員の受注 (フィクスチャ) に, ポイント明細を持たせる
+    await goOrderList(page);
+    await searchOrder(page, '受注メモ確認用');
+    await page.locator('#search_result tbody tr:first-child a.action-edit').click();
+    await page.waitForLoadState('load');
+    await page.locator('#order_use_point').fill('1');
+    await page.locator('#form1 button[value="register"]').click();
+    await expect(page.locator('.alert-success').first()).toContainText('保存しました');
+    const pointPrice = page.locator('.pointPrice');
+    await expect(pointPrice).toHaveCount(1);
+    const pointPriceName = await pointPrice.getAttribute('name');
+
+    // 利用ポイントを変えてから明細を追加すると, 送信内容のポイント明細も変わる
+    await page.locator('#order_use_point').fill('2');
+    await page.locator('a[data-bs-target="#addOrderItemType"]').click();
+    const button = page.locator('#searchOrderItemTypeList button').first();
+    await expect(button).toBeVisible();
+    const [request] = await Promise.all([
+      page.waitForRequest((req) => req.isNavigationRequest() && req.method() === 'POST'),
+      button.click(),
+    ]);
+    const posted = new URLSearchParams(request.postData() ?? '');
+    expect(Number(posted.get(pointPriceName!))).toBe(-2);
+  });
+
+  test('order_受注編集 計算結果の更新ボタンが無効でも明細を削除できる', async ({ page }) => {
+    await page.goto(`/${adminRoute}/order/new`);
+    await page.waitForLoadState('load');
+    const rows = page.locator('#table-form-field > tbody > tr');
+    await page.locator('a[data-bs-target="#addOrderItemType"]').click();
+    await page.locator('#searchOrderItemTypeList button').first().click();
+    await expect(rows).toHaveCount(1);
+    await page.waitForLoadState('load');
+
+    // 購入処理中・決済処理中の受注と同じく, ボタンを無効にする
+    await page.locator('#calculate').evaluate((el: HTMLButtonElement) => { el.disabled = true; });
+
+    await rows.first().locator('a[data-bs-target^="#delete_"]').click();
+    const deleteButton = page.locator('.modal.show a.delete');
+    await expect(deleteButton).toBeVisible();
+    await Promise.all([
+      page.waitForRequest((req) => req.isNavigationRequest() && req.method() === 'POST'),
+      deleteButton.click(),
+    ]);
+    await page.waitForLoadState('load');
+    await expect(rows).toHaveCount(0);
+    expect(new URL(page.url()).hash).toBe('#order-product');
+  });
 });

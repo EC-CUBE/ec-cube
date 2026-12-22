@@ -230,6 +230,17 @@ window.addEventListener('load', function() {
     window.scrollTo({ top: errorOffset - errorMargin, behavior: 'smooth' });
 });
 
+// JavaScript からフォームを送信する
+// form.submit() は submit イベントを発生させないため, onsubmit 属性や2重submit制御が働かない.
+// requestSubmit() は HTML5 の入力チェックも行うため, 未入力の必須項目があると再計算などの途中の送信ができない.
+// そのため submit イベントだけを発生させ, キャンセルされなければ送信する.
+window.eccube = window.eccube || {};
+window.eccube.submitForm = function(form) {
+    if (form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))) {
+        form.submit();
+    }
+};
+
 // toggle bulk button
 // checkboxSelector のチェック状態に応じて btnSelector の表示を切り替える
 var toggleBtnBulk = function(checkboxSelector, btnSelector) {

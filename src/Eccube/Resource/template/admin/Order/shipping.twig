@@ -121,7 +121,7 @@ file that was distributed with this source code.
                 e.preventDefault();
                 var tr = target.closest('tr');
                 if (tr) tr.remove();
-                document.getElementById('form1').submit();
+                eccube.submitForm(document.getElementById('form1'));
                 return false;
             });
 
@@ -132,7 +132,7 @@ file that was distributed with this source code.
                 e.preventDefault();
                 var card = target.closest('div.card');
                 if (card) card.remove();
-                document.getElementById('form1').submit();
+                eccube.submitForm(document.getElementById('form1'));
                 return false;
             });
 
@@ -160,7 +160,7 @@ file that was distributed with this source code.
 
             document.getElementById('addShipping').addEventListener('click', function() {
                 document.getElementById('form_add_shipping').value = '1';
-                document.getElementById('form1').submit();
+                eccube.submitForm(document.getElementById('form1'));
                 return false;
             });
 
