@@ -16,8 +16,10 @@ declare(strict_types=1);
 namespace Eccube\Tests\DependencyInjection;
 
 use Doctrine\Bundle\DoctrineBundle\DependencyInjection\DoctrineExtension;
+use Doctrine\DBAL\Connection;
 use Eccube\DependencyInjection\EccubeExtension;
 use Eccube\DependencyInjection\Resource\PluginStateResource;
+use Eccube\Doctrine\DBAL\Types\UTCDateTimeType;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ParameterBag\EnvPlaceholderParameterBag;
@@ -177,6 +179,97 @@ final class EccubeExtensionPluginResolutionTest extends TestCase
         $this->assertNull($container->getParameter(EccubeExtension::PLUGIN_RESOLUTION_ERROR_PARAMETER));
     }
 
+    /**
+     * 実行時の ConnectionFactory と同じく, doctrine.dbal.types のカスタム型を登録してから mapping_types を設定する.
+     */
+    public function testRegistersCustomTypesReferencedByMappingTypes(): void
+    {
+        $container = $this->configurePlugins([
+            'driver' => 'pdo_sqlite',
+            'path' => $this->createDatabase(),
+            'types' => ['eccube_test_plugin_resolution' => UTCDateTimeType::class],
+            'mapping_types' => ['eccube_test_db_type' => 'eccube_test_plugin_resolution'],
+        ]);
+
+        $this->assertSame(['Enabled'], $container->getParameter('eccube.plugins.enabled'));
+        $this->assertNull($container->getParameter(EccubeExtension::PLUGIN_RESOLUTION_ERROR_PARAMETER));
+    }
+
+    /**
+     * 実行時と同じく, driver_schemes で設定したスキームの URL も解釈する.
+     */
+    public function testFollowsDriverSchemes(): void
+    {
+        // sqlite の "///" 形式はスキームが sqlite のときだけ解釈される. それ以外はホストの後ろの "/" を 1 つ除いたものがパスになる
+        $_SERVER[self::ENV_NAME] = 'eccubedb://localhost/'.$this->createDatabase();
+
+        $container = $this->configurePlugins(['url' => '%env('.self::ENV_NAME.')%'], [], ['eccubedb' => 'pdo_sqlite']);
+
+        $this->assertSame(['Enabled'], $container->getParameter('eccube.plugins.enabled'));
+        $this->assertNull($container->getParameter(EccubeExtension::PLUGIN_RESOLUTION_ERROR_PARAMETER));
+    }
+
+    /**
+     * default: で環境変数の代わりに使うパラメータも, 判定と鮮度判定で解決できる.
+     */
+    public function testResolvesDefaultEnvProcessorParameter(): void
+    {
+        $path = $this->createDatabase();
+
+        $container = $this->configurePlugins(
+            ['url' => '%env(default:eccube_test_db_url:'.self::ENV_NAME.')%'],
+            ['eccube_test_db_url' => 'sqlite:///'.$path]
+        );
+
+        $this->assertSame(['Enabled'], $container->getParameter('eccube.plugins.enabled'));
+
+        $resources = array_values(array_filter(
+            $container->getResources(),
+            static fn ($resource): bool => $resource instanceof PluginStateResource
+        ));
+        $this->assertCount(1, $resources);
+        (new \PDO('sqlite:'.$path))->exec("update dtb_plugin set enabled = 1 where code = 'Disabled'");
+        $this->assertFalse(unserialize(serialize($resources[0]))->isFresh(time()));
+    }
+
+    /**
+     * 環境変数の処理の例外文 (key: は環境変数の値をそのまま含める) を, コンテナとログに残さない.
+     */
+    public function testDoesNotRecordEnvValueOnConfigError(): void
+    {
+        $_SERVER[self::ENV_NAME] = json_encode(['user' => 'eccube', 'password' => 'secret-value']);
+
+        $container = $this->configurePlugins(['url' => '%env(key:url:json:'.self::ENV_NAME.')%']);
+
+        $error = $container->getParameter(EccubeExtension::PLUGIN_RESOLUTION_ERROR_PARAMETER);
+        $this->assertIsString($error);
+        $this->assertStringContainsString('データベースの接続設定を読めません', $error);
+        $this->assertStringNotContainsString('secret-value', $error);
+    }
+
+    /**
+     * dtb_plugin を読めない (権限が無い等) 場合もコンパイルを続け, 理由を残す.
+     * 理由に含まれる URL の認証情報は伏せ, "%" はパラメータの参照として解決しない.
+     */
+    public function testRecordsErrorWhenPluginTableIsUnreadable(): void
+    {
+        $container = $this->configurePlugins(
+            ['driver' => 'pdo_sqlite', 'path' => $this->createDatabase()],
+            [],
+            [],
+            new \RuntimeException('permission denied (/run/secrets/db%password%.txt, pgsql://eccube:secret-value@db/eccube)')
+        );
+        $container->getParameterBag()->resolve();
+
+        $this->assertSame([], $container->getParameter('eccube.plugins.enabled'));
+        $error = $container->getParameter(EccubeExtension::PLUGIN_RESOLUTION_ERROR_PARAMETER);
+        $this->assertIsString($error);
+        $this->assertStringContainsString('dtb_plugin を読めません', $error);
+        $this->assertStringContainsString('/run/secrets/db%password%.txt', $error, 'コンパイル後は元の文字列に戻る');
+        $this->assertStringContainsString('pgsql://***@db/eccube', $error);
+        $this->assertStringNotContainsString('secret-value', $error);
+    }
+
     private function createDatabase(string $fileName = 'eccube.db'): string
     {
         $path = $this->projectDir.'/'.$fileName;
@@ -188,10 +281,12 @@ final class EccubeExtensionPluginResolutionTest extends TestCase
     }
 
     /**
-     * @param array<string, mixed> $dbal
-     * @param array<string, mixed> $parameters
+     * @param array<string, mixed>  $dbal
+     * @param array<string, mixed>  $parameters
+     * @param array<string, string> $driverSchemes
+     * @param \Throwable|null       $pluginTableError dtb_plugin の確認で投げる例外
      */
-    private function configurePlugins(array $dbal, array $parameters = []): ContainerBuilder
+    private function configurePlugins(array $dbal, array $parameters = [], array $driverSchemes = [], ?\Throwable $pluginTableError = null): ContainerBuilder
     {
         $container = new ContainerBuilder(new EnvPlaceholderParameterBag($parameters + [
             'kernel.project_dir' => $this->projectDir,
@@ -205,12 +300,27 @@ final class EccubeExtensionPluginResolutionTest extends TestCase
             'kernel.container_class' => 'TestContainer',
         ]));
         $container->registerExtension(new DoctrineExtension());
-        $container->loadFromExtension('doctrine', ['dbal' => $dbal + ['charset' => 'utf8']]);
+        $types = $dbal['types'] ?? [];
+        unset($dbal['types']);
+        $container->loadFromExtension('doctrine', ['dbal' => ['types' => $types, 'driver_schemes' => $driverSchemes] + $dbal + ['charset' => 'utf8']]);
 
-        $extension = new class extends EccubeExtension {
+        $extension = new class($pluginTableError) extends EccubeExtension {
+            public function __construct(private readonly ?\Throwable $pluginTableError)
+            {
+            }
+
             public function configure(ContainerBuilder $container): void
             {
                 $this->configurePlugins($container);
+            }
+
+            protected function isConnected(Connection $conn): bool
+            {
+                if (null !== $this->pluginTableError) {
+                    throw $this->pluginTableError;
+                }
+
+                return parent::isConnected($conn);
             }
         };
         $extension->configure($container);

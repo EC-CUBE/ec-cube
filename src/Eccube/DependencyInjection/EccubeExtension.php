@@ -164,7 +164,9 @@ class EccubeExtension extends Extension implements PrependExtensionInterface
             $connection = PluginDatabaseConnection::fromContainer($container);
             $conn = $connection?->connect();
         } catch (\Throwable $e) {
-            $this->reportPluginResolutionError($container, $pluginDirs, sprintf('データベースの接続設定を読めません (%s: %s)', $e::class, $e->getMessage()));
+            // 環境変数の処理 (key: 等) の例外文には環境変数の値がそのまま入ることがある.
+            // 理由はコンテナとログに残るため, 例外クラスだけを残す
+            $this->reportPluginResolutionError($container, $pluginDirs, sprintf('データベースの接続設定を読めません (%s)', $e::class));
 
             return;
         }
@@ -179,19 +181,27 @@ class EccubeExtension extends Extension implements PrependExtensionInterface
         try {
             $conn->executeQuery('select 1');
         } catch (\Throwable $e) {
-            $this->reportPluginResolutionError($container, $pluginDirs, sprintf('データベースへ接続できません (%s: %s)', $e::class, $e->getMessage()));
+            $conn->close();
+            $this->reportPluginResolutionError($container, $pluginDirs, sprintf('データベースへ接続できません (%s)', $this->describeConnectionError($e)));
 
             return;
         }
 
-        // dtb_plugin が無いのはインストール前で, 全プラグイン無効が正しい
-        if (!$this->isConnected($conn)) {
-            return;
-        }
+        try {
+            // dtb_plugin が無いのはインストール前で, 全プラグイン無効が正しい
+            if (!$this->isConnected($conn)) {
+                return;
+            }
 
-        $stmt = $conn->executeQuery('select * from dtb_plugin');
-        $plugins = $stmt->fetchAllAssociative();
-        $conn->close();
+            $plugins = $conn->executeQuery('select * from dtb_plugin')->fetchAllAssociative();
+        } catch (\Throwable $e) {
+            // 権限が無い等. 接続と同じく, 判定できなかったことを残してコンパイルは続ける
+            $this->reportPluginResolutionError($container, $pluginDirs, sprintf('dtb_plugin を読めません (%s)', $this->describeConnectionError($e)));
+
+            return;
+        } finally {
+            $conn->close();
+        }
 
         // dtb_plugin の内容をコンテナの鮮度判定に含める.
         // これが無いと、プラグインを有効化・無効化してもコンテナが作り直されず、
@@ -237,12 +247,28 @@ class EccubeExtension extends Extension implements PrependExtensionInterface
             return;
         }
 
-        $container->setParameter(self::PLUGIN_RESOLUTION_ERROR_PARAMETER, sprintf(
+        $message = sprintf(
             '%s のため, 有効なプラグインを判定できませんでした. 設置済みのプラグイン (%s) はすべて無効として扱われます.'
             .' データベースへ接続できる状態で bin/console eccube:cache:build を実行し, コンテナを作り直してください.',
             $reason,
             implode(', ', $pluginDirs)
-        ));
+        );
+
+        // 理由に "%" が含まれると, コンパイル中にパラメータの参照として解決され例外になる.
+        // コンパイルの最後に戻されるため, Kernel::boot() には元の文字列が渡る
+        $container->setParameter(self::PLUGIN_RESOLUTION_ERROR_PARAMETER, $container->getParameterBag()->escapeValue($message));
+    }
+
+    /**
+     * 接続・問い合わせの失敗をログへ残せる形にする.
+     *
+     * DB の原因 (接続拒否, 認証失敗等) は調べるのに要るため残すが, URL 形式の認証情報は伏せ, 長さを切る.
+     */
+    private function describeConnectionError(\Throwable $e): string
+    {
+        $message = preg_replace('#([a-z][a-z0-9+.-]*://)[^/@\s]*@#i', '$1***@', $e->getMessage()) ?? '';
+
+        return sprintf('%s: %s', $e::class, mb_strimwidth($message, 0, 300, '...'));
     }
 
     /**

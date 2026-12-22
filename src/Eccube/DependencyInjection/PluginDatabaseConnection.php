@@ -18,6 +18,7 @@ namespace Eccube\DependencyInjection;
 use Doctrine\Bundle\DoctrineBundle\ConnectionFactory;
 use Doctrine\Bundle\DoctrineBundle\DependencyInjection\DoctrineExtension;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Tools\DsnParser;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ParameterBag\EnvPlaceholderParameterBag;
 
@@ -33,20 +34,28 @@ use Symfony\Component\DependencyInjection\ParameterBag\EnvPlaceholderParameterBa
  *
  * 接続引数は環境変数の参照 (%env(NAME)%) のまま持ち, 接続のたびに解決する.
  * 鮮度判定のリソースはコンテナのメタファイルへ書き出されるため, 解決した値 (パスワード等) を残さない.
+ *
+ * 実行時の ConnectionFactory と同じく, doctrine.dbal.types のカスタム型と driver_schemes の対応表も渡す
+ * (mapping_types がカスタム型を参照する場合や, 独自のスキームの URL でも同じように接続できるように).
  */
 final readonly class PluginDatabaseConnection
 {
     private const ENV_REFERENCE = '/%env\(([^()%]+)\)%/';
 
     /**
-     * @param array<string, mixed>  $params       接続引数. 環境変数は %env(NAME)% のまま持つ
-     * @param array<string, string> $mappingTypes doctrine.dbal.mapping_types
-     * @param array<string, mixed>  $envDefaults  参照する環境変数の既定値 (env(NAME) パラメータ)
+     * @param array<string, mixed>                $params       接続引数. 環境変数は %env(NAME)% のまま持つ
+     * @param array<string, string>               $mappingTypes doctrine.dbal.mapping_types
+     * @param array<string, mixed>                $parameters   環境変数の解決に要るパラメータ
+     *                                                          (env(NAME) の既定値と, default: の代わりに使うパラメータ)
+     * @param array<string, array{class: string}> $types        doctrine.dbal.types
+     * @param array<string, string>               $schemeMap    URL のスキームとドライバの対応表 (driver_schemes を含む)
      */
     public function __construct(
         private array $params,
         private array $mappingTypes = [],
-        private array $envDefaults = [],
+        private array $parameters = [],
+        private array $types = [],
+        private array $schemeMap = ConnectionFactory::DEFAULT_SCHEME_MAP,
     ) {
     }
 
@@ -84,16 +93,21 @@ final readonly class PluginDatabaseConnection
         /** @var array<string, string> $mappingTypes */
         $mappingTypes = $bag->unescapeValue($builder->resolveEnvPlaceholders($definition->getArgument(3), '%%env(%s)%%', $usedEnvs));
 
-        $envDefaults = [];
+        $required = [];
         foreach ($usedEnvs as $env) {
             // "resolve:DATABASE_URL" のように処理の接頭辞が付く場合も, 既定値は env(DATABASE_URL) に置かれる
-            $name = 'env('.substr((string) strrchr(':'.$env, ':'), 1).')';
-            if (array_key_exists($name, $parameters)) {
-                $envDefaults[$name] = $parameters[$name];
-            }
+            $required[] = 'env('.substr((string) strrchr(':'.$env, ':'), 1).')';
+            // "default:db_url:DATABASE_URL" は, 環境変数が空ならパラメータ db_url を使う (無いと解決できない)
+            $required = [...$required, ...self::defaultParameterNames($env)];
         }
+        $required = array_intersect_key($parameters, array_flip($required));
 
-        return new self($params, $mappingTypes, $envDefaults);
+        /** @var array<string, array{class: string}> $types */
+        $types = $builder->getParameter('doctrine.dbal.connection_factory.types');
+        /** @var array<string, string> $schemeMap */
+        $schemeMap = $builder->getDefinition('doctrine.dbal.connection_factory.dsn_parser')->getArgument(0);
+
+        return new self($params, $mappingTypes, $required, $types, $schemeMap);
     }
 
     /**
@@ -105,7 +119,7 @@ final readonly class PluginDatabaseConnection
      */
     public function connect(): ?Connection
     {
-        $builder = new ContainerBuilder(new EnvPlaceholderParameterBag($this->envDefaults));
+        $builder = new ContainerBuilder(new EnvPlaceholderParameterBag($this->parameters));
 
         /** @var array<string, mixed> $params */
         $params = $this->resolveEnv($builder, $this->params);
@@ -116,7 +130,32 @@ final readonly class PluginDatabaseConnection
             return null;
         }
 
-        return (new ConnectionFactory())->createConnection($params, null, null, $mappingTypes);
+        return (new ConnectionFactory($this->types, new DsnParser($this->schemeMap)))
+            ->createConnection($params, null, null, $mappingTypes);
+    }
+
+    /**
+     * 環境変数の参照 (処理の接頭辞付き) のうち, default: が代わりに使うパラメータの名前.
+     *
+     * 接頭辞は左から順に適用され, default: と key: は直後の 1 区切りを引数に取る
+     * (例: "default:db_url:key:url:json:DB" は db_url).
+     *
+     * @return list<string>
+     */
+    private static function defaultParameterNames(string $env): array
+    {
+        $names = [];
+        $parts = explode(':', $env);
+        for ($i = 0, $n = count($parts) - 1; $i < $n; ++$i) {
+            if (in_array($parts[$i], ['default', 'key'], true)) {
+                if ('default' === $parts[$i] && '' !== $parts[$i + 1]) {
+                    $names[] = $parts[$i + 1];
+                }
+                ++$i;
+            }
+        }
+
+        return $names;
     }
 
     /**
