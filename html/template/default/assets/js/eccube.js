@@ -30,6 +30,19 @@
         return null;
     }
 
+    /**
+     * 商品コードの表示要素を配列で取得する
+     * 商品詳細では商品コードをフォームの親要素の外へ置いたテンプレートでも更新できるよう, ページ全体を対象にする.
+     * 商品一覧では別商品の表示を上書きしないよう, フォームの親要素の中に限る.
+     */
+    function _productCodeEls(formParent) {
+        if (eccube.hasOwnProperty('productsClassCategories')) {
+            var el = formParent.querySelector('.product-code-default');
+            return el ? [el] : [];
+        }
+        return Array.from(document.querySelectorAll('.product-code-default'));
+    }
+
     // グローバルに使用できるようにする
     window.eccube = eccube;
 
@@ -122,13 +135,19 @@
 
         var formParent = formEl ? formEl.parentElement : document;
 
+        // 商品コード
+        var productCodes = _productCodeEls(formParent);
+        var setProductCode = function(code) {
+            productCodes.forEach(function(el) { el.textContent = code; });
+        };
+        if (typeof product_code_origin[product_id] === 'undefined') {
+            // 初期値を保持しておく
+            product_code_origin[product_id] = productCodes.length ? productCodes[0].textContent : '';
+        }
+
         if (typeof classcat2 === 'undefined') {
             // 商品コード
-            var productCode = formParent.querySelector('.product-code-default');
-            if (typeof product_code_origin[product_id] === 'undefined') {
-                product_code_origin[product_id] = productCode ? productCode.textContent : '';
-            }
-            if (productCode) productCode.textContent = product_code_origin[product_id];
+            setProductCode(product_code_origin[product_id]);
 
             // 在庫(品切れ)
             var cartbtn = formParent.querySelector('.add-cart');
@@ -163,14 +182,10 @@
 
         } else {
             // 商品コード
-            var productCode = formParent.querySelector('.product-code-default');
-            if (typeof product_code_origin[product_id] === 'undefined') {
-                product_code_origin[product_id] = productCode ? productCode.textContent : '';
-            }
             if (classcat2 && typeof classcat2.product_code !== 'undefined') {
-                if (productCode) productCode.textContent = classcat2.product_code;
+                setProductCode(classcat2.product_code);
             } else {
-                if (productCode) productCode.textContent = product_code_origin[product_id];
+                setProductCode(product_code_origin[product_id]);
             }
 
             // 在庫(品切れ)

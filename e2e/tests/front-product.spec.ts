@@ -213,6 +213,27 @@ test.describe('Front Product (EF02)', () => {
     await page.waitForLoadState('load');
   });
 
+  test('商品詳細(規格あり) フォームの外に置いた商品コードも規格の選択に合わせて変わる', async ({ page }) => {
+    await page.goto('/products/detail/1');
+    await page.waitForLoadState('load');
+
+    // 商品コードを商品情報の外に置いたテンプレートを再現する
+    await page.evaluate(() => {
+      document.body.prepend(document.querySelector('.product-code-default')!);
+    });
+    const productCode = page.locator('.product-code-default');
+    const initialCode = await productCode.textContent();
+
+    await page.locator('#classcategory_id1').selectOption('チョコ');
+    await page.locator('#classcategory_id2').selectOption({ index: 1 });
+    await expect(productCode).not.toHaveText(initialCode!);
+    await expect(productCode).toHaveText(/^cube-\d+$/);
+
+    // 選択を戻すと初期値に戻る
+    await page.locator('#classcategory_id1').selectOption({ index: 0 });
+    await expect(productCode).toHaveText(initialCode!);
+  });
+
   test('EF0202-UC02-T01_simple 商品詳細 カートに入れる(規格なし)', async ({ page }) => {
     // Product ID 2 = チェリーアイスサンド (no product classes / 規格なし)
     await page.goto('/products/detail/2');
