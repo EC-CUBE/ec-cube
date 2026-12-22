@@ -15,11 +15,15 @@ declare(strict_types=1);
 
 namespace Eccube\Tests\Service\Content;
 
+use Doctrine\ORM\EntityManagerInterface;
+use Eccube\Common\EccubeConfig;
 use Eccube\Entity\Layout;
 use Eccube\Entity\Master\DeviceType;
 use Eccube\Entity\Page;
 use Eccube\Exception\ContentValidationException;
 use Eccube\Exception\ContentWriteException;
+use Eccube\Repository\PageLayoutRepository;
+use Eccube\Repository\PageRepository;
 use Eccube\Service\Content\ContentResult;
 use Eccube\Service\Content\ContentStatus;
 use Eccube\Service\Content\PageContentService;
@@ -27,6 +31,10 @@ use Eccube\Tests\EccubeTestCase;
 use Eccube\Tests\EffectiveUserTrait;
 use Eccube\Tests\TwigNamespacePathTrait;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Form\FormFactoryInterface;
+use Twig\Environment;
+use Twig\Loader\ChainLoader;
+use Twig\Loader\FilesystemLoader;
 
 final class PageContentServiceTest extends EccubeTestCase
 {
@@ -635,6 +643,44 @@ final class PageContentServiceTest extends EccubeTestCase
         } finally {
             chdir($cwd);
         }
+    }
+
+    /**
+     * ネストした ChainLoader では, Twig と同じく中の子を先に見る (登録順の深さ優先).
+     * 幅優先でたどると, 浅い位置の探索先にある本文を読み, フロントの表示と食い違う.
+     */
+    public function testFindTemplateFollowsChainLoaderOrderOfTwig(): void
+    {
+        $baseDir = sys_get_temp_dir().'/eccube_chain_'.bin2hex(random_bytes(4));
+        $this->createdDirs[] = $baseDir;
+        $fs = new Filesystem();
+        $fs->dumpFile($baseDir.'/nested/'.$this->route.'.twig', 'nested body');
+        $fs->dumpFile($baseDir.'/shallow/'.$this->route.'.twig', 'shallow body');
+
+        $nested = new FilesystemLoader();
+        $nested->addPath($baseDir.'/nested', 'user_data');
+        $shallow = new FilesystemLoader();
+        $shallow->addPath($baseDir.'/shallow', 'user_data');
+        $twig = new Environment(new ChainLoader([new ChainLoader([$nested]), $shallow]));
+
+        $container = self::getContainer();
+        $service = new PageContentService(
+            $container->get(EntityManagerInterface::class),
+            $container->get(PageRepository::class),
+            $container->get(PageLayoutRepository::class),
+            $container->get(FormFactoryInterface::class),
+            $twig,
+            new Filesystem(),
+            $container->get(EccubeConfig::class),
+        );
+        $Page = $this->createPluginNamespacePage($this->route, Page::EDIT_TYPE_USER);
+
+        $this->assertSame(
+            $twig->getLoader()->getSourceContext('@user_data/'.$this->route.'.twig')->getCode(),
+            $service->findTemplate($Page),
+            'Twig の解決と同じ本文を読み戻す'
+        );
+        $this->assertSame('nested body', $service->findTemplate($Page));
     }
 
     /**

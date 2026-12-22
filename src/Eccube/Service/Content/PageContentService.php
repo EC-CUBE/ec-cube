@@ -224,6 +224,7 @@ class PageContentService
      * twig のローダに登録された名前空間の探索先を, 登録順にたどってテンプレートのファイルを探す.
      *
      * FilesystemLoader::findTemplate() と同じ順で探すが, 結果をローダのキャッシュに残さない.
+     * ChainLoader は Twig と同じく子を登録順に深さ優先でたどる (ネストした ChainLoader は中の子を先に見る).
      * 上位ディレクトリへ抜ける名前は, ローダと同じく解決しない.
      */
     private function findInNamespacePaths(string $namespace, string $name): ?string
@@ -236,7 +237,7 @@ class PageContentService
         while ([] !== $loaders) {
             $loader = array_shift($loaders);
             if ($loader instanceof ChainLoader) {
-                array_push($loaders, ...$loader->getLoaders());
+                array_unshift($loaders, ...$loader->getLoaders());
                 continue;
             }
             if (!$loader instanceof FilesystemLoader || !in_array($namespace, $loader->getNamespaces(), true)) {
