@@ -692,4 +692,24 @@ test.describe('Admin Order (EA04)', () => {
     await expect(rows).toHaveCount(0);
     expect(new URL(page.url()).hash).toBe('#order-product');
   });
+
+  test('order_受注登録 商品検索がエラーになったら検索結果に表示せず通知する', async ({ page }) => {
+    await page.goto(`/${adminRoute}/order/new`);
+    await page.waitForLoadState('load');
+    await page.route('**/order/search/product', (route) => route.fulfill({
+      status: 500,
+      contentType: 'text/html',
+      body: '<p>error page</p>',
+    }));
+
+    await page.locator('#orderItem a.add').click();
+    await expect(page.locator('#searchProductModalButton')).toBeVisible();
+    const dialogPromise = page.waitForEvent('dialog');
+    const clickPromise = page.locator('#searchProductModalButton').click();
+    const dialog = await dialogPromise;
+    expect(dialog.message()).toBe('search product failed.');
+    await dialog.accept();
+    await clickPromise;
+    await expect(page.locator('#searchProductModalList')).toBeEmpty();
+  });
 });

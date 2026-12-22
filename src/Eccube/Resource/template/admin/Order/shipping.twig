@@ -63,6 +63,14 @@ file that was distributed with this source code.
                 container.appendChild(document.createRange().createContextualFragment(html));
             }
 
+            // fetch は 4xx / 5xx でも成功として解決するため, 失敗として .catch へ流すヘルパー
+            function ensureOk(response) {
+                if (!response.ok) {
+                    throw new Error('HTTP ' + response.status);
+                }
+                return response;
+            }
+
             // 商品検索 (テンプレ条件で非表示の場合があるため null ガード)
             var searchProductModalButton = document.getElementById('searchProductModalButton');
             if (searchProductModalButton) {
@@ -74,7 +82,7 @@ file that was distributed with this source code.
                             'id': document.getElementById('admin_search_product_id').value,
                             'category_id': document.getElementById('admin_search_product_category_id').value
                         })
-                    }).then(function(response) { return response.text(); })
+                    }).then(ensureOk).then(function(response) { return response.text(); })
                     .then(function(data) {
                         setHtmlWithScripts(document.getElementById('searchProductModalList'), data);
                     }).catch(function() {
@@ -90,7 +98,7 @@ file that was distributed with this source code.
                 e.preventDefault();
                 document.getElementById('searchProductModalList').innerHTML = '';
                 window.eccubeFetch(target.getAttribute('href'))
-                    .then(function(response) { return response.text(); })
+                    .then(ensureOk).then(function(response) { return response.text(); })
                     .then(function(data) {
                         setHtmlWithScripts(document.getElementById('searchProductModalList'), data);
                     }).catch(function() {
@@ -105,7 +113,7 @@ file that was distributed with this source code.
                     document.getElementById('searchOrderItemTypeList').innerHTML = '';
                     window.eccubeFetch('{{ url('admin_order_search_order_item_type') }}', {
                         method: 'POST'
-                    }).then(function(response) { return response.text(); })
+                    }).then(ensureOk).then(function(response) { return response.text(); })
                     .then(function(data) {
                         setHtmlWithScripts(document.getElementById('searchOrderItemTypeList'), data);
                     }).catch(function() {

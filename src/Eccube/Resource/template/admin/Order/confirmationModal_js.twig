@@ -31,7 +31,11 @@
                 }
                 var previewUrl = updater.getPreviewUrl();
                 if (previewUrl) {
-                    window.eccubeFetch(previewUrl).then(function(r) { return r.text(); }).then(function(res) {
+                    window.eccubeFetch(previewUrl).then(function(r) {
+                        // エラー画面の HTML をプレビューとして表示しない
+                        if (!r.ok) throw new Error('HTTP ' + r.status);
+                        return r.text();
+                    }).then(function(res) {
                         document.getElementById('viewEmail').innerHTML = res;
                     });
                 }
