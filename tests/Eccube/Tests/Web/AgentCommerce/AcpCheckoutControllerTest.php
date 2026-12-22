@@ -15,6 +15,8 @@ declare(strict_types=1);
 
 namespace Eccube\Tests\Web\AgentCommerce;
 
+use Eccube\Entity\CheckoutSession;
+use Eccube\Entity\Master\CheckoutSessionStatus;
 use Eccube\Entity\ProductClass;
 use Eccube\Repository\BaseInfoRepository;
 use Eccube\Tests\EccubeTestCase;
@@ -146,6 +148,7 @@ final class AcpCheckoutControllerTest extends EccubeTestCase
         $got = $this->getJson('/acp/checkout_sessions/'.$sessionId);
         $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), 'get は 200');
         $this->assertSame($sessionId, $got['id']);
+        $this->assertStringContainsString('"capabilities":{}', (string) $this->client->getResponse()->getContent(), 'capabilities MUST serialize as {} (object) on GET too');
 
         $completed = $this->postJson('/acp/checkout_sessions/'.$sessionId.'/complete', []);
         $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
@@ -153,6 +156,11 @@ final class AcpCheckoutControllerTest extends EccubeTestCase
         $this->assertArrayHasKey('order', $completed, 'complete 後は order を含む');
         $this->assertNotEmpty($completed['order']['id']);
         $this->assertSame($sessionId, $completed['order']['checkout_session_id']);
+
+        // 受注確定後の GET (Order から組み立てる分岐) も同じ正規化を通る。
+        $this->getJson('/acp/checkout_sessions/'.$sessionId);
+        $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->assertStringContainsString('"capabilities":{}', (string) $this->client->getResponse()->getContent(), 'capabilities MUST serialize as {} (object) on GET of a completed session too');
     }
 
     public function testCreateWithoutAddressIsNotReadyForPayment(): void
@@ -234,6 +242,10 @@ final class AcpCheckoutControllerTest extends EccubeTestCase
 
         $this->assertSame($first['id'], $second['id'], 'MUST NOT re-execute: 同一キー+同一内容は同じセッションをリプレイ');
         $this->assertSame('true', $this->client->getResponse()->headers->get('Idempotent-Replayed'), 'リプレイは Idempotent-Replayed: true を付す (SHOULD)');
+
+        // リプレイ本文は DB の json 列 (assoc decode) から戻るため、空の capabilities が [] に退行しやすい。
+        // CheckoutSessionBase.capabilities は object 必須なので、生 JSON で {} を保証する。
+        $this->assertStringContainsString('"capabilities":{}', (string) $this->client->getResponse()->getContent(), 'capabilities MUST serialize as {} (object) on replayed responses too');
     }
 
     public function testIdempotencyConflictReturns422(): void
@@ -269,6 +281,107 @@ final class AcpCheckoutControllerTest extends EccubeTestCase
         $result = $this->postJson('/acp/checkout_sessions/'.$created['id'].'/cancel', []);
         $this->assertSame(Response::HTTP_METHOD_NOT_ALLOWED, $this->client->getResponse()->getStatusCode(), '完了済セッションの cancel は 405');
         $this->assertSame('not_allowed', $result['code']);
+        $this->assertSame(CheckoutSessionStatus::COMPLETED, $this->fetchStatusId($created['id']), '拒否後も DB 上は completed のまま');
+    }
+
+    /**
+     * 期限切れのセッションは終端のため cancel できず、expired のまま残る (#7229).
+     */
+    public function testCancelExpiredSessionReturns405AndKeepsStatus(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/acp/checkout_sessions', $this->createPayload((int) $ProductClass->getId()));
+        $this->forceStatus($created['id'], CheckoutSessionStatus::EXPIRED);
+
+        $result = $this->postJson('/acp/checkout_sessions/'.$created['id'].'/cancel', []);
+        $this->assertSame(Response::HTTP_METHOD_NOT_ALLOWED, $this->client->getResponse()->getStatusCode(), '期限切れセッションの cancel は 405');
+        $this->assertSame('not_allowed', $result['code']);
+        $this->assertSame(CheckoutSessionStatus::EXPIRED, $this->fetchStatusId($created['id']), 'expired を canceled に書き換えない');
+    }
+
+    /**
+     * 取消済のセッションへの再 cancel は 405 で、canceled のまま残る (#7229).
+     */
+    public function testCancelCanceledSessionReturns405AndKeepsStatus(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/acp/checkout_sessions', $this->createPayload((int) $ProductClass->getId()));
+        $this->postJson('/acp/checkout_sessions/'.$created['id'].'/cancel', []);
+        $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), '1 回目の cancel は 200');
+
+        $result = $this->postJson('/acp/checkout_sessions/'.$created['id'].'/cancel', []);
+        $this->assertSame(Response::HTTP_METHOD_NOT_ALLOWED, $this->client->getResponse()->getStatusCode(), '取消済セッションの再 cancel は 405');
+        $this->assertSame('not_allowed', $result['code']);
+        $this->assertSame(CheckoutSessionStatus::CANCELED, $this->fetchStatusId($created['id']), '拒否後も DB 上は canceled のまま');
+    }
+
+    /**
+     * 同じ Idempotency-Key での cancel の再送は初回の 200 をリプレイし、別キーなら終端として 405 になる (#7229).
+     */
+    public function testCancelReplayWithSameIdempotencyKeyReturnsOriginal200(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/acp/checkout_sessions', $this->createPayload((int) $ProductClass->getId()));
+        $uri = '/acp/checkout_sessions/'.$created['id'].'/cancel';
+
+        $first = $this->postJson($uri, [], ['HTTP_Idempotency-Key' => 'idem-acp-cancel']);
+        $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), '初回の cancel は 200');
+        $this->assertSame('canceled', $first['status']);
+
+        $second = $this->postJson($uri, [], ['HTTP_Idempotency-Key' => 'idem-acp-cancel']);
+        $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), '同じキーの再送は初回の 200 をリプレイする');
+        $this->assertSame('true', $this->client->getResponse()->headers->get('Idempotent-Replayed'), 'リプレイは Idempotent-Replayed: true を付す');
+        // リプレイのボディは JSON カラムから復元され、MySQL の JSON 型はオブジェクトのキーを並べ替えて保存するため、キー順を揃えて比べる。
+        // 連想配列で比べるため、空オブジェクト {} と空配列 [] の違いは検出しない。
+        $this->assertSame($this->sortKeysRecursively($first), $this->sortKeysRecursively($second), 'リプレイは初回と同じ内容のボディを返す');
+
+        $other = $this->postJson($uri, []);
+        $this->assertSame(Response::HTTP_METHOD_NOT_ALLOWED, $this->client->getResponse()->getStatusCode(), '別キーの cancel は終端として 405');
+        $this->assertSame('not_allowed', $other['code']);
+        $this->assertSame(CheckoutSessionStatus::CANCELED, $this->fetchStatusId($created['id']), '拒否後も DB 上は canceled のまま');
+    }
+
+    /**
+     * 回収処理 (#7221) が未実装で expired へ遷移させる経路が無いため、DB 上のステータスを直接書き換える.
+     */
+    private function forceStatus(string $sessionId, int $statusId): void
+    {
+        /** @var CheckoutSession $session */
+        $session = $this->entityManager->getRepository(CheckoutSession::class)->findOneBy(['session_id' => $sessionId]);
+        $session->setStatus($this->entityManager->find(CheckoutSessionStatus::class, $statusId));
+        $this->entityManager->flush();
+    }
+
+    /**
+     * ORM の identity map を経由せず、DB に保存されたステータス id を読む.
+     */
+    private function fetchStatusId(string $sessionId): int
+    {
+        return (int) $this->entityManager->getConnection()->fetchOne(
+            'SELECT checkout_session_status_id FROM dtb_checkout_session WHERE session_id = ?',
+            [$sessionId],
+        );
+    }
+
+    /**
+     * 連想配列のキーを再帰的に昇順へ並べる (リストは要素の順序を保つ).
+     *
+     * @param array<mixed> $value
+     *
+     * @return array<mixed>
+     */
+    private function sortKeysRecursively(array $value): array
+    {
+        foreach ($value as $key => $child) {
+            if (is_array($child)) {
+                $value[$key] = $this->sortKeysRecursively($child);
+            }
+        }
+        if (!array_is_list($value)) {
+            ksort($value);
+        }
+
+        return $value;
     }
 
     public function testMissingBearerReturns401(): void

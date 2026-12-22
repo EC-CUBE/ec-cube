@@ -41,7 +41,7 @@ class UcpCatalogResponseBuilder
     }
 
     /**
-     * POST /catalog/search のレスポンス本文を組み立てる.
+     * POST {endpoint}/catalog/search のレスポンス本文を組み立てる.
      *
      * @param AgentCatalogItemDto[]      $items
      * @param array<string, mixed>|null  $pagination response pagination (has_next_page 必須)
@@ -64,7 +64,7 @@ class UcpCatalogResponseBuilder
     }
 
     /**
-     * POST /catalog/lookup のレスポンス本文を組み立てる.
+     * POST {endpoint}/catalog/lookup のレスポンス本文を組み立てる.
      *
      * @param AgentCatalogItemDto[] $items
      *
@@ -80,7 +80,7 @@ class UcpCatalogResponseBuilder
     }
 
     /**
-     * POST /catalog/product のレスポンス本文を組み立てる.
+     * POST {endpoint}/catalog/product のレスポンス本文を組み立てる.
      *
      * @return array<string, mixed>
      */
