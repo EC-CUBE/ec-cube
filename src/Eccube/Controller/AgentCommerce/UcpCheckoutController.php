@@ -223,6 +223,7 @@ class UcpCheckoutController extends AbstractController
             if ($this->terminator->isTerminal($session)) {
                 // 終端 (完了/取消/期限切れ) のセッションは取消不可。UCP は状態エラーの HTTP ステータスを定めないため、
                 // complete・update の状態エラーと同じ 422 invalid_session_state で返す。
+                // expired を canceled に書き換えると、期限切れと明示的な取消の区別が失われる。
                 return $this->protocolError(422, 'invalid_session_state', 'A completed, canceled, or expired checkout session cannot be canceled.');
             }
 

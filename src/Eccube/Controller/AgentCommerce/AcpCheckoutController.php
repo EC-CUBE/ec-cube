@@ -213,7 +213,8 @@ class AcpCheckoutController extends AbstractController
 
         return $this->withIdempotency($request, fn (): array => $this->locker->transactional($session, function (CheckoutSession $session): array {
             if ($this->terminator->isTerminal($session)) {
-                // 既に完了/取消/期限切れのセッションは取消不可 (ACP: 405 Not Allowed)。
+                // 終端 (完了/取消/期限切れ) のセッションは取消不可 (ACP: 405 Not Allowed)。
+                // expired を canceled に書き換えると、期限切れと明示的な取消の区別が失われる。
                 return $this->protocolError(405, 'not_allowed', 'A completed, canceled, or expired checkout session cannot be canceled.');
             }
 

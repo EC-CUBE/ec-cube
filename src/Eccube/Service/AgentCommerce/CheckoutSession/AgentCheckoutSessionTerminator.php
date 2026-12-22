@@ -34,13 +34,6 @@ use Psr\Log\LoggerInterface;
  */
 class AgentCheckoutSessionTerminator
 {
-    /** 終端ステータス. */
-    public const TERMINAL_STATUSES = [
-        CheckoutSessionStatus::COMPLETED,
-        CheckoutSessionStatus::CANCELED,
-        CheckoutSessionStatus::EXPIRED,
-    ];
-
     /** 在庫を引き当てたまま中断しているステータス. */
     public const HELD_STATUSES = [
         CheckoutSessionStatus::REQUIRES_ACTION,
@@ -58,9 +51,12 @@ class AgentCheckoutSessionTerminator
     ) {
     }
 
+    /**
+     * 終端 (completed / canceled / expired) のセッションか. 定義は {@link CheckoutSessionStatus::isTerminal()} に一本化している.
+     */
     public function isTerminal(CheckoutSession $session): bool
     {
-        return in_array($session->getStatus()?->getId(), self::TERMINAL_STATUSES, true);
+        return $session->getStatus()?->isTerminal() === true;
     }
 
     /**

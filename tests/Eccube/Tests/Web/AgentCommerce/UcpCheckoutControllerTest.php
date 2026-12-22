@@ -26,7 +26,6 @@ use Eccube\Service\AgentCommerce\Payment\PaymentOutcome;
 use Eccube\Service\AgentCommerce\Payment\UcpPaymentHandlerInterface;
 use Eccube\Service\Payment\Method\CreditCard;
 use Eccube\Tests\EccubeTestCase;
-use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -299,37 +298,119 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
         $this->assertSame('canceled', $canceled['status'], 'cancel 後は canceled');
     }
 
-    /**
-     * 終端 (完了・取消・期限切れ) のセッションへの cancel は 422 invalid_session_state で拒否し、ステータスを変えない.
-     */
-    #[DataProvider(methodName: 'terminalStatuses')]
-    public function testCancelTerminalSessionReturns422AndKeepsStatus(int $statusId): void
+    public function testCancelCompletedSessionReturns422(): void
     {
         $ProductClass = $this->createPurchasableProductClass('100');
         $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
         $sessionId = $created['id'];
-
-        // 回収処理を経ずに終端へ遷移させる。DB 上の値は identity map を通さずに読む。
-        $connection = $this->entityManager->getConnection();
-        $connection->executeStatement(
-            'UPDATE dtb_checkout_session SET checkout_session_status_id = :status WHERE session_id = :id',
-            ['status' => $statusId, 'id' => $sessionId],
-        );
+        $completed = $this->postJson('/ucp/checkout-sessions/'.$sessionId.'/complete', []);
+        $this->assertSame('completed', $completed['status'], '前提: complete 済');
 
         $result = $this->postJson('/ucp/checkout-sessions/'.$sessionId.'/cancel', []);
-        $this->assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
-        $this->assertSame('invalid_session_state', $result['code'] ?? null);
-        $this->assertSame($statusId, (int) $connection->fetchOne('SELECT checkout_session_status_id FROM dtb_checkout_session WHERE session_id = ?', [$sessionId]), 'ステータスを書き換えない');
+        $this->assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $this->client->getResponse()->getStatusCode(), '完了済セッションの cancel は 422');
+        $this->assertSame('invalid_session_state', $result['code']);
+        $this->assertSame(CheckoutSessionStatus::COMPLETED, $this->fetchStatusId($sessionId), '拒否後も DB 上は completed のまま');
     }
 
     /**
-     * @return \Iterator<string, array{int}>
+     * 期限切れのセッションは終端のため cancel できず、expired のまま残る (#7229).
      */
-    public static function terminalStatuses(): \Iterator
+    public function testCancelExpiredSessionReturns422AndKeepsStatus(): void
     {
-        yield 'completed' => [CheckoutSessionStatus::COMPLETED];
-        yield 'canceled' => [CheckoutSessionStatus::CANCELED];
-        yield 'expired' => [CheckoutSessionStatus::EXPIRED];
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
+        $sessionId = $created['id'];
+        $this->forceStatus($sessionId, CheckoutSessionStatus::EXPIRED);
+
+        $result = $this->postJson('/ucp/checkout-sessions/'.$sessionId.'/cancel', []);
+        $this->assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $this->client->getResponse()->getStatusCode(), '期限切れセッションの cancel は 422');
+        $this->assertSame('invalid_session_state', $result['code']);
+        $this->assertSame(CheckoutSessionStatus::EXPIRED, $this->fetchStatusId($sessionId), 'expired を canceled に書き換えない');
+    }
+
+    /**
+     * 取消済のセッションへの再 cancel は 422 で、canceled のまま残る (#7229).
+     */
+    public function testCancelCanceledSessionReturns422AndKeepsStatus(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
+        $sessionId = $created['id'];
+        $this->postJson('/ucp/checkout-sessions/'.$sessionId.'/cancel', []);
+        $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), '1 回目の cancel は 200');
+
+        $result = $this->postJson('/ucp/checkout-sessions/'.$sessionId.'/cancel', []);
+        $this->assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $this->client->getResponse()->getStatusCode(), '取消済セッションの再 cancel は 422');
+        $this->assertSame('invalid_session_state', $result['code']);
+        $this->assertSame(CheckoutSessionStatus::CANCELED, $this->fetchStatusId($sessionId), '拒否後も DB 上は canceled のまま');
+    }
+
+    /**
+     * 同じ Idempotency-Key での cancel の再送は初回の 200 をリプレイし、キー無しなら終端として 422 になる (#7229).
+     */
+    public function testCancelReplayWithSameIdempotencyKeyReturnsOriginal200(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
+        $sessionId = $created['id'];
+        $uri = '/ucp/checkout-sessions/'.$sessionId.'/cancel';
+
+        $first = $this->postJson($uri, [], 'POST', ['HTTP_Idempotency-Key' => 'idem-ucp-cancel']);
+        $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), '初回の cancel は 200');
+        $this->assertSame('canceled', $first['status']);
+
+        $second = $this->postJson($uri, [], 'POST', ['HTTP_Idempotency-Key' => 'idem-ucp-cancel']);
+        $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), '同じキーの再送は初回の 200 をリプレイする');
+        // リプレイのボディは JSON カラムから復元され、MySQL の JSON 型はオブジェクトのキーを並べ替えて保存するため、キー順を揃えて比べる。
+        $this->assertSame($this->sortKeysRecursively($first), $this->sortKeysRecursively($second), 'リプレイは初回と同じボディを返す');
+
+        $other = $this->postJson($uri, []);
+        $this->assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $this->client->getResponse()->getStatusCode(), 'キー無しの cancel は終端として 422');
+        $this->assertSame('invalid_session_state', $other['code']);
+        $this->assertSame(CheckoutSessionStatus::CANCELED, $this->fetchStatusId($sessionId), 'DB 上は canceled のまま');
+    }
+
+    /**
+     * 回収処理を経ずに終端へ遷移させるため、DB 上のステータスを直接書き換える.
+     */
+    private function forceStatus(string $sessionId, int $statusId): void
+    {
+        /** @var CheckoutSession $session */
+        $session = $this->entityManager->getRepository(CheckoutSession::class)->findOneBy(['session_id' => $sessionId]);
+        $session->setStatus($this->entityManager->find(CheckoutSessionStatus::class, $statusId));
+        $this->entityManager->flush();
+    }
+
+    /**
+     * ORM の identity map を経由せず、DB に保存されたステータス id を読む.
+     */
+    private function fetchStatusId(string $sessionId): int
+    {
+        return (int) $this->entityManager->getConnection()->fetchOne(
+            'SELECT checkout_session_status_id FROM dtb_checkout_session WHERE session_id = ?',
+            [$sessionId],
+        );
+    }
+
+    /**
+     * 連想配列のキーを再帰的に昇順へ並べる (リストは要素の順序を保つ).
+     *
+     * @param array<mixed> $value
+     *
+     * @return array<mixed>
+     */
+    private function sortKeysRecursively(array $value): array
+    {
+        foreach ($value as $key => $child) {
+            if (is_array($child)) {
+                $value[$key] = $this->sortKeysRecursively($child);
+            }
+        }
+        if (!array_is_list($value)) {
+            ksort($value);
+        }
+
+        return $value;
     }
 
     /**
