@@ -1,7 +1,33 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 
 // Desktop header search form (first form, not the mobile drawer duplicate)
 const headerSearchForm = '.ec-layoutRole__header .ec-headerSearch';
+
+// 時計を止めた状態で TOP を開く. 自動再生 (3 秒間隔) は page.clock.runFor() で進めた分だけ動く.
+// 止まっていることの確認には, 一周して元のスライドへ戻らない 7 秒 (2 枚分) を使う
+const openTopWithPausedClock = async (page: Page) => {
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01'));
+  await page.goto('/');
+  await page.waitForLoadState('load');
+
+  const slider = page.locator('.main_visual');
+  const slides = slider.locator('.item');
+  const dots = slider.locator('.slick-dots li');
+  await expect(slides.first()).toHaveClass(/is-active/);
+  const slideCount = await slides.count();
+  expect(slideCount).toBeGreaterThan(2);
+
+  // 表示中のスライドは 1 枚だけで, ドットも同じ位置を示す
+  const expectSlide = async (index: number) => {
+    await expect(slides.nth(index)).toBeVisible();
+    await expect(slider.locator('.item.is-active')).toHaveCount(1);
+    await expect(dots.nth(index)).toHaveClass(/slick-active/);
+  };
+  await expectSlide(0);
+
+  return { slider, dots, slideCount, expectSlide };
+};
 
 test.describe('Front Top Page (EF01)', () => {
 
@@ -81,6 +107,145 @@ test.describe('Front Top Page (EF01)', () => {
     await expect(slides.nth(dotCount - 1)).toHaveClass(/is-active/);
     await expect(dots.last()).toHaveClass(/slick-active/);
     await expect(slides.first()).not.toHaveClass(/is-active/);
+  });
+
+  test('EF0101-UC01-T04 TOPページ メインビジュアルをスワイプで切り替える', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const { slider, slideCount, expectSlide } = await openTopWithPausedClock(page);
+    const box = (await slider.boundingBox())!;
+    const pointer = (type: string, ratio: number, init = {}) => slider.dispatchEvent(type, {
+      pointerType: 'touch', isPrimary: true, clientX: box.x + box.width * ratio, clientY: box.y + box.height / 2, ...init,
+    });
+    const swipe = async (from: number, to: number) => {
+      await pointer('pointerover', from);
+      await pointer('pointerdown', from);
+      await pointer('pointerup', to);
+    };
+
+    // 右へのスワイプで前, 左へのスワイプで次のスライドへ切り替わり, 端では反対側へ回り込む
+    await swipe(0.2, 0.8);
+    await expectSlide(slideCount - 1);
+    await swipe(0.8, 0.2);
+    await expectSlide(0);
+
+    // 縦方向のスクロールはブラウザに任せ, 横方向だけをスワイプに使う
+    await expect(slider).toHaveCSS('touch-action', 'pan-y');
+
+    // 幅の 1/5 以下の移動, 縦スクロールなどで中断した操作, 2 本目の指では切り替わらない
+    await swipe(0.5, 0.4);
+    await expectSlide(0);
+    for (const type of ['pointercancel', 'pointerleave']) {
+      await pointer('pointerdown', 0.8);
+      await pointer(type, 0.2);
+      await pointer('pointerup', 0.2);
+      await expectSlide(0);
+    }
+    await pointer('pointerdown', 0.2);
+    await pointer('pointerdown', 0.8, { isPrimary: false });
+    await pointer('pointerup', 0.8, { isPrimary: false });
+    await pointer('pointerup', 0.2);
+    await expectSlide(0);
+
+    // 操作の間は画像のネイティブのドラッグを始めさせず, 動かした後の click ではスライド内のリンクを開かない.
+    // 動かさずに離したとき (タップ) の click は止めない
+    const isAllowed = (type: string) => slider.locator('.item.is-active img').evaluate((img, eventType) => (
+      img.dispatchEvent(new MouseEvent(eventType, { bubbles: true, cancelable: true, detail: 1 }))
+    ), type);
+    await pointer('pointerdown', 0.5);
+    expect(await isAllowed('dragstart')).toBe(false);
+    await pointer('pointerup', 0.4);
+    expect(await isAllowed('click')).toBe(false);
+    await swipe(0.5, 0.5);
+    expect(await isAllowed('click')).toBe(true);
+    await expectSlide(0);
+
+    // 自動再生の直前にスワイプしても, 次に進むのは切り替えから 3 秒後. タッチの後に止まったままにもならない
+    await page.clock.runFor(2900);
+    await swipe(0.8, 0.2);
+    await expectSlide(1);
+    await page.clock.runFor(2900);
+    await expectSlide(1);
+    await page.clock.runFor(200);
+    await expectSlide(2);
+
+    // 指を置いている間は進まず, 離すと再開する
+    await pointer('pointerdown', 0.5);
+    await page.clock.runFor(7000);
+    await expectSlide(2);
+    await pointer('pointerup', 0.5);
+    await page.clock.runFor(3100);
+    await expectSlide(3 % slideCount);
+  });
+
+  test('EF0101-UC01-T05 TOPページ メインビジュアルにマウスを載せている間は自動再生を止める', async ({ page }) => {
+    const { slider, expectSlide } = await openTopWithPausedClock(page);
+
+    await page.clock.runFor(3100);
+    await expectSlide(1);
+
+    await slider.locator('.item.is-active').hover();
+    await page.clock.runFor(7000);
+    await expectSlide(1);
+
+    // 外れてから 3 秒後に次へ進む
+    await page.locator(headerSearchForm).first().hover();
+    await page.clock.runFor(2900);
+    await expectSlide(1);
+    await page.clock.runFor(200);
+    await expectSlide(2);
+  });
+
+  test('EF0101-UC01-T06 TOPページ メインビジュアルのドットを操作した後の自動再生', async ({ page }) => {
+    const { dots, slideCount, expectSlide } = await openTopWithPausedClock(page);
+
+    // 自動再生の直前にクリックしても, フォーカスがある間は選んだスライドのまま進まない
+    await page.clock.runFor(2900);
+    const button = dots.nth(1).locator('button');
+    await button.click();
+    await expect(button).toBeFocused();
+    await page.clock.runFor(7000);
+    await expectSlide(1);
+
+    // フォーカスが外れてから 3 秒後に次へ進む. マウスがドットの上に残っていても止まらない
+    await button.blur();
+    await page.clock.runFor(2900);
+    await expectSlide(1);
+    await page.clock.runFor(200);
+    await expectSlide(2);
+
+    // クリックでフォーカスが移らないブラウザ (Safari など) でも, クリックから 3 秒後に進む
+    await page.clock.runFor(2800);
+    await dots.nth(0).locator('button').dispatchEvent('click');
+    await page.clock.runFor(2900);
+    await expectSlide(0);
+    await page.clock.runFor(200);
+    await expectSlide(1 % slideCount);
+  });
+
+  test('EF0101-UC01-T07 TOPページ メインビジュアルはタブの再表示で二重に進まない', async ({ page }) => {
+    const { slider, expectSlide } = await openTopWithPausedClock(page);
+    const setHidden = (hidden: boolean) => page.evaluate((value) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+
+    await setHidden(true);
+    await page.clock.runFor(7000);
+    await expectSlide(0);
+    await setHidden(false);
+    await setHidden(false);
+    await page.clock.runFor(3100);
+    await expectSlide(1);
+
+    // マウスを載せたままタブを切り替えて戻っても, 載せている間は止まったまま
+    await slider.locator('.item.is-active').hover();
+    await setHidden(true);
+    await setHidden(false);
+    await page.clock.runFor(7000);
+    await expectSlide(1);
+    await page.locator(headerSearchForm).first().hover();
+    await page.clock.runFor(3100);
+    await expectSlide(2);
   });
 
   test('送信がキャンセルされたフォームではオーバーレイを表示しない', async ({ page }) => {

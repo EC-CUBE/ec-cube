@@ -18,6 +18,8 @@ file that was distributed with this source code.
             /* .slick-dots を画像の下に絶対配置する基準と, その分の余白 */
             position: relative;
             margin-bottom: 30px;
+            /* 横方向のスワイプをスクロールではなくスライドの切り替えに使う */
+            touch-action: pan-y;
         }
 
         .slick-dots {
@@ -141,31 +143,92 @@ file that was distributed with this source code.
                 current = newIdx;
                 slides[current].classList.add('is-active');
                 dots.children[current].classList.add('slick-active');
+                restartTimer();
             }
 
+            // 自動再生. 旧 Slick の既定 (pauseOnHover, pauseOnFocus) と同じく, 画像にマウスを載せている間と
+            // スライダー内にフォーカスがある間は止める. スワイプの途中と, タブが非表示の間も止める.
+            // 止める理由は同時に複数成り立つため, 状態が変わるたびに restartTimer() で判定し直す
             var SLIDE_INTERVAL = 3000;
             var timer = null;
-            function startTimer() {
-                if (timer) return;
+            var hovered = false;
+            var focused = false;
+            var startX = null;
+            function restartTimer() {
+                clearInterval(timer);
+                if (hovered || focused || startX !== null || document.hidden) return;
                 timer = setInterval(function() {
                     go((current + 1) % slides.length);
                 }, SLIDE_INTERVAL);
             }
-            function stopTimer() {
-                if (!timer) return;
-                clearInterval(timer);
-                timer = null;
-            }
-            startTimer();
+            restartTimer();
 
-            // タブが非表示のときはスライダを停止して無駄な処理を抑える.
-            document.addEventListener('visibilitychange', function() {
-                if (document.hidden) {
-                    stopTimer();
-                } else {
-                    startTimer();
-                }
+            document.addEventListener('visibilitychange', restartTimer);
+
+            // タッチには「載せている」状態が無いため除く. ドットの上は旧 Slick の既定 (pauseOnDotsHover: false) と同じく止めない
+            function setHovered(value) {
+                if (hovered === value) return;
+                hovered = value;
+                restartTimer();
+            }
+            root.addEventListener('pointerover', function(e) {
+                setHovered(e.pointerType !== 'touch' && !dots.contains(e.target));
             });
+            root.addEventListener('pointerleave', function() {
+                setHovered(false);
+            });
+
+            root.addEventListener('focusin', function() {
+                focused = true;
+                restartTimer();
+            });
+            root.addEventListener('focusout', function(e) {
+                focused = root.contains(e.relatedTarget);
+                restartTimer();
+            });
+
+            // タッチ操作の横スワイプで前後のスライドへ切り替える.
+            // 旧 Slick の既定 (touchThreshold: 5) と同じく, 幅の 1/5 を超えたら切り替え, 端では反対側へ回り込む.
+            // 2 本目以降の指 (isPrimary が false) は, 1 本目との距離を移動量と取り違えるため扱わない
+            var swiped = false;
+            root.addEventListener('pointerdown', function(e) {
+                swiped = false;
+                if (e.pointerType === 'mouse' || !e.isPrimary) return;
+                startX = e.clientX;
+                restartTimer();
+            });
+            root.addEventListener('pointerup', function(e) {
+                if (startX === null || !e.isPrimary) return;
+                var dx = e.clientX - startX;
+                startX = null;
+                swiped = Math.abs(dx) > 10;
+                if (Math.abs(dx) <= root.clientWidth / 5) {
+                    restartTimer();
+                    return;
+                }
+                var length = slides.length;
+                go(dx < 0 ? (current + 1) % length : (current - 1 + length) % length);
+            });
+            // 縦スクロールなどでブラウザに操作が移ったときと, ペンが押したまま外へ出たときは, 切り替えずに終える
+            ['pointercancel', 'pointerleave'].forEach(function(type) {
+                root.addEventListener(type, function(e) {
+                    if (startX === null || !e.isPrimary) return;
+                    startX = null;
+                    restartTimer();
+                });
+            });
+            // ペンの操作では, 画像やリンクのネイティブのドラッグが始まると pointerup が届かず, 離したときには click も発生する.
+            // 旧 Slick と同じく, 操作の間はドラッグを始めさせず, 10px を超えて動かした後の click ではリンクを開かない
+            root.addEventListener('dragstart', function(e) {
+                if (startX !== null) e.preventDefault();
+            });
+            root.addEventListener('click', function(e) {
+                // detail が 0 の click はキーボード操作によるもの
+                if (!swiped || e.detail === 0) return;
+                swiped = false;
+                e.preventDefault();
+                e.stopPropagation();
+            }, true);
         });
     </script>
 {% endblock javascript %}
