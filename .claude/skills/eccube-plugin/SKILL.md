@@ -45,7 +45,7 @@ bin/console eccube:plugin:generate <name> <code> <ver>
 ```
 app/Plugin/{PluginCode}/
   ├── composer.json        # 必須
-  └── PluginManager.php     # 任意（ライフサイクル処理が要るときだけ）
+  └── PluginManager.php     # 任意（ライフサイクル処理が要るとき。生成された設定画面を残すなら必須）
 ```
 
 - **PluginCode は `^\w+$`（英数字とアンダースコアのみ）**。ディレクトリ名・名前空間・クラス名に使われるため厳格。`-` は不可。
@@ -65,7 +65,7 @@ app/Plugin/{PluginCode}/
 
 ## ライフサイクル（PluginManager）
 
-ライフサイクル処理が必要なときだけ **`Plugin\{Code}\PluginManager`**（クラス名は固定）を `AbstractPluginManager` を継承して作る。
+**`Plugin\{Code}\PluginManager`**（クラス名は固定・`AbstractPluginManager` を継承）は、ライフサイクル処理が要るときと、生成された設定画面を残すときに置く。
 5 メソッドはすべて**デフォルト no-op**なので、必要なものだけ override すればよい。
 
 | メソッド | 呼ばれる契機 | 用途の例 |
