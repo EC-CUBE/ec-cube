@@ -18,6 +18,10 @@ namespace Eccube\Tests\DoctrineMigrations;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use DoctrineMigrations\Version20261005000000;
+use Eccube\Entity\Csv;
+use Eccube\Entity\Master\CsvType;
+use Eccube\Entity\Product;
+use Eccube\Service\CsvExportService;
 use Eccube\Tests\EccubeTestCase;
 use Psr\Log\NullLogger;
 
@@ -96,6 +100,42 @@ final class Version20261005000000Test extends EccubeTestCase
 
         $count = $this->conn->fetchOne("SELECT COUNT(*) FROM dtb_mail_template WHERE file_name = 'Mail/refund_request_notify.twig'");
         $this->assertSame(1, (int) $count);
+    }
+
+    public function testUpInsertsCsvWhenMissing(): void
+    {
+        // 修正前の Version20260615000000 が、id=217 が別の項目で使用済みのため refund_allowed を追加しなかった環境を再現する
+        $this->conn->executeStatement("UPDATE dtb_csv SET entity_name = 'Plugin', field_name = 'plugin_field' WHERE id = 217");
+
+        $this->runUp();
+
+        $this->assertRefundAllowedCsvIsExportable();
+        $count = $this->conn->fetchOne("SELECT COUNT(*) FROM dtb_csv WHERE id = 217 AND field_name = 'plugin_field'");
+        $this->assertSame(1, (int) $count, '使用済みの ID の項目を上書きしない');
+    }
+
+    public function testUpRepairsBrokenCsvEntityName(): void
+    {
+        // 修正前の Version20260615000000 が、MySQL で「\」の落ちたクラス名を登録した環境を再現する
+        $affected = $this->conn->executeStatement("UPDATE dtb_csv SET entity_name = 'EccubeEntityProduct' WHERE field_name = 'refund_allowed'");
+        $this->assertSame(1, (int) $affected, '前提: fixture で refund_allowed が投入されている');
+
+        $this->runUp();
+
+        $this->assertRefundAllowedCsvIsExportable();
+    }
+
+    /**
+     * 登録された refund_allowed の行が 1 件で、CSV 出力で値を取り出せることを確かめる.
+     */
+    private function assertRefundAllowedCsvIsExportable(): void
+    {
+        $this->entityManager->clear();
+        $csvs = $this->entityManager->getRepository(Csv::class)->findBy(['CsvType' => CsvType::CSV_TYPE_PRODUCT, 'field_name' => 'refund_allowed']);
+        $this->assertCount(1, $csvs);
+
+        $service = static::getContainer()->get(CsvExportService::class);
+        $this->assertSame('1', $service->getData($csvs[0], new Product()), 'entity_name が Product のクラス名と一致しない');
     }
 
     private function runUp(): void

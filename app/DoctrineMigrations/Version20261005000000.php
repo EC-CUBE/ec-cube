@@ -27,6 +27,10 @@ use Doctrine\Migrations\AbstractMigration;
  *   MySQL は ID を指定した INSERT で AUTO_INCREMENT が進むため対象外。
  * - 返品申請通知メールのテンプレートが無ければ追加する。
  *   id=10 が使用済み（4.3 以前にメールテンプレートを追加した環境）だと INSERT を飛ばしていた。
+ * - 商品CSV出力項目 refund_allowed が無ければ追加する。
+ *   id=217 が使用済み（プラグインなどが CSV 項目を追加した環境）だと INSERT を飛ばしていた。
+ * - MySQL で壊れた refund_allowed の entity_name を直す。
+ *   SQL に直接書いた「\E」が「E」と解釈され、「EccubeEntityProduct」で登録されて CSV に値が出なかった。
  */
 final class Version20261005000000 extends AbstractMigration
 {
@@ -59,11 +63,28 @@ final class Version20261005000000 extends AbstractMigration
                 [$name, $subject]
             );
         }
+
+        // entity_name は「\」の数が投入経路によって異なるため、LIKE で照合する
+        $csvExists = $this->connection->fetchOne(
+            "SELECT COUNT(*) FROM dtb_csv WHERE csv_type_id = 1 AND entity_name LIKE 'Eccube%Entity%Product' AND field_name = 'refund_allowed'"
+        );
+        if ($csvExists == 0) {
+            $this->addSql(
+                'INSERT INTO dtb_csv (csv_type_id, creator_id, entity_name, field_name, reference_field_name, disp_name, sort_no, enabled, create_date, update_date, discriminator_type) '
+                ."VALUES (1, null, ?, 'refund_allowed', null, ?, 33, false, '2017-03-07 10:14:00', '2017-03-07 10:14:00', 'csv')",
+                ['Eccube\\\\Entity\\\\Product', env('ECCUBE_LOCALE') === 'en' ? 'Refund Allowed Flag' : '返品許可フラグ']
+            );
+        } else {
+            $this->addSql(
+                "UPDATE dtb_csv SET entity_name = ? WHERE csv_type_id = 1 AND entity_name = 'EccubeEntityProduct' AND field_name = 'refund_allowed'",
+                ['Eccube\\\\Entity\\\\Product']
+            );
+        }
     }
 
     public function down(Schema $schema): void
     {
         // シーケンスを MAX(id) より前へ戻すと採番が重複するため、巻き戻さない。
-        // テンプレートは Version20260615000000 の down() が削除する
+        // テンプレートと CSV 出力項目は Version20260615000000 の down() が削除する
     }
 }

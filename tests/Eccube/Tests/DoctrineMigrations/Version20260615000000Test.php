@@ -19,6 +19,10 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\DBAL\Schema\Schema;
 use DoctrineMigrations\Version20260615000000;
+use Eccube\Entity\Csv;
+use Eccube\Entity\Master\CsvType;
+use Eccube\Entity\Product;
+use Eccube\Service\CsvExportService;
 use Eccube\Tests\EccubeTestCase;
 use Psr\Log\NullLogger;
 
@@ -27,16 +31,24 @@ require_once __DIR__.'/../../../../app/DoctrineMigrations/Version20260615000000.
 
 final class Version20260615000000Test extends EccubeTestCase
 {
+    private const TABLES = ['dtb_mail_template', 'dtb_csv'];
+
     private ?Connection $conn = null;
 
-    /** テスト開始時の MAX(id)+1。tearDown でシーケンスをこれより前に戻さないために記録する */
-    private ?int $nextMailTemplateId = null;
+    /**
+     * テーブルごとの、テスト開始時の MAX(id)+1。tearDown でシーケンスをこれより前に戻さないために記録する
+     *
+     * @var array<string, int>|null
+     */
+    private ?array $nextIds = null;
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->conn = $this->entityManager->getConnection();
-        $this->nextMailTemplateId = (int) $this->conn->fetchOne('SELECT COALESCE(MAX(id), 0) + 1 FROM dtb_mail_template');
+        foreach (self::TABLES as $table) {
+            $this->nextIds[$table] = (int) $this->conn->fetchOne(sprintf('SELECT COALESCE(MAX(id), 0) + 1 FROM %s', $table));
+        }
     }
 
     protected function tearDown(): void
@@ -44,10 +56,12 @@ final class Version20260615000000Test extends EccubeTestCase
         // setval はトランザクションのロールバック対象外のため、後続テストの採番を壊さないよう戻す。
         // テスト中の変更はこの後のロールバックで取り消されるので、テスト開始時の MAX(id)+1 を下回らないようにする
         if ($this->conn !== null && $this->conn->getDatabasePlatform() instanceof PostgreSQLPlatform) {
-            $this->conn->executeQuery(
-                "SELECT setval(pg_get_serial_sequence('dtb_mail_template', 'id'), GREATEST(:next, (SELECT COALESCE(MAX(id), 0) + 1 FROM dtb_mail_template)), false)",
-                ['next' => $this->nextMailTemplateId ?? 1]
-            );
+            foreach (self::TABLES as $table) {
+                $this->conn->executeQuery(
+                    sprintf("SELECT setval(pg_get_serial_sequence('%1\$s', 'id'), GREATEST(:next, (SELECT COALESCE(MAX(id), 0) + 1 FROM %1\$s)), false)", $table),
+                    ['next' => $this->nextIds[$table] ?? 1]
+                );
+            }
         }
         parent::tearDown();
     }
@@ -81,10 +95,66 @@ final class Version20260615000000Test extends EccubeTestCase
         $this->assertSame(1, (int) $count, '使用済みの ID のテンプレートを上書きしない');
     }
 
+    public function testInsertsCsvWhenItsIdIsUsedByAnotherRow(): void
+    {
+        // プラグインが CSV 項目を追加し、refund_allowed の ID（fixture では 217）が別の項目で使用済みの環境を再現する
+        $this->conn->executeStatement("UPDATE dtb_csv SET entity_name = 'Plugin', field_name = 'plugin_field' WHERE id = 217");
+        if ($this->conn->getDatabasePlatform() instanceof PostgreSQLPlatform) {
+            $this->conn->executeQuery("SELECT setval(pg_get_serial_sequence('dtb_csv', 'id'), 1, false)");
+        }
+
+        $this->runUp();
+
+        $this->assertRefundAllowedCsvIsExportable();
+        $count = $this->conn->fetchOne("SELECT COUNT(*) FROM dtb_csv WHERE id = 217 AND field_name = 'plugin_field'");
+        $this->assertSame(1, (int) $count, '使用済みの ID の項目を上書きしない');
+    }
+
+    public function testUpDoesNotInsertCsvWhenItExists(): void
+    {
+        $this->runUp();
+
+        $this->assertRefundAllowedCsvIsExportable();
+    }
+
+    public function testDownDeletesOnlyRefundAllowedCsv(): void
+    {
+        // up() が 217 以外の ID で追加した行も削除し、217 を使っている別の項目は残す
+        $this->conn->executeStatement("UPDATE dtb_csv SET entity_name = 'Plugin', field_name = 'plugin_field' WHERE id = 217");
+        $this->runUp();
+
+        $migration = new Version20260615000000($this->conn, new NullLogger());
+        $migration->down(new Schema());
+        $this->executeSql($migration);
+
+        $count = $this->conn->fetchOne("SELECT COUNT(*) FROM dtb_csv WHERE field_name = 'refund_allowed'");
+        $this->assertSame(0, (int) $count);
+        $count = $this->conn->fetchOne("SELECT COUNT(*) FROM dtb_csv WHERE id = 217 AND field_name = 'plugin_field'");
+        $this->assertSame(1, (int) $count);
+    }
+
+    /**
+     * 登録された refund_allowed の行が 1 件で、CSV 出力で値を取り出せることを確かめる.
+     */
+    private function assertRefundAllowedCsvIsExportable(): void
+    {
+        $this->entityManager->clear();
+        $csvs = $this->entityManager->getRepository(Csv::class)->findBy(['CsvType' => CsvType::CSV_TYPE_PRODUCT, 'field_name' => 'refund_allowed']);
+        $this->assertCount(1, $csvs);
+
+        $service = static::getContainer()->get(CsvExportService::class);
+        $this->assertSame('1', $service->getData($csvs[0], new Product()), 'entity_name が Product のクラス名と一致しない');
+    }
+
     private function runUp(): void
     {
         $migration = new Version20260615000000($this->conn, new NullLogger());
         $migration->up(new Schema());
+        $this->executeSql($migration);
+    }
+
+    private function executeSql(Version20260615000000 $migration): void
+    {
         // 失敗してもトランザクションを使える状態に戻し、tearDown の setval を実行できるようにする（savepoint まで戻す）
         $this->conn->beginTransaction();
         try {
