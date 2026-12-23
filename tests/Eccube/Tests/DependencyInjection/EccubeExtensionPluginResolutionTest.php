@@ -210,6 +210,33 @@ final class EccubeExtensionPluginResolutionTest extends TestCase
     }
 
     /**
+     * types と driver_schemes の値に書いた環境変数も, 接続のたびに解決する (解決した値は持たない).
+     */
+    public function testResolvesEnvInTypesAndDriverSchemes(): void
+    {
+        $_SERVER[self::ENV_NAME] = 'eccubedb://localhost/'.$this->createDatabase();
+        $_SERVER[self::ENV_NAME.'_TYPE'] = UTCDateTimeType::class;
+        $_SERVER[self::ENV_NAME.'_DRIVER'] = 'pdo_sqlite';
+
+        try {
+            $container = $this->configurePlugins(
+                [
+                    'url' => '%env('.self::ENV_NAME.')%',
+                    'types' => ['eccube_test_plugin_resolution_env' => '%env('.self::ENV_NAME.'_TYPE)%'],
+                    'mapping_types' => ['eccube_test_db_type' => 'eccube_test_plugin_resolution_env'],
+                ],
+                [],
+                ['eccubedb' => '%env('.self::ENV_NAME.'_DRIVER)%']
+            );
+        } finally {
+            unset($_SERVER[self::ENV_NAME.'_TYPE'], $_SERVER[self::ENV_NAME.'_DRIVER']);
+        }
+
+        $this->assertSame(['Enabled'], $container->getParameter('eccube.plugins.enabled'));
+        $this->assertNull($container->getParameter(EccubeExtension::PLUGIN_RESOLUTION_ERROR_PARAMETER));
+    }
+
+    /**
      * default: で環境変数の代わりに使うパラメータも, 判定と鮮度判定で解決できる.
      */
     public function testResolvesDefaultEnvProcessorParameter(): void

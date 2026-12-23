@@ -37,6 +37,7 @@ use Symfony\Component\DependencyInjection\ParameterBag\EnvPlaceholderParameterBa
  *
  * 実行時の ConnectionFactory と同じく, doctrine.dbal.types のカスタム型と driver_schemes の対応表も渡す
  * (mapping_types がカスタム型を参照する場合や, 独自のスキームの URL でも同じように接続できるように).
+ * これらも接続引数と同じく, 環境変数は参照のまま持ち接続のたびに解決する.
  */
 final readonly class PluginDatabaseConnection
 {
@@ -92,6 +93,10 @@ final readonly class PluginDatabaseConnection
         $params = $bag->unescapeValue($builder->resolveEnvPlaceholders($definition->getArgument(0), '%%env(%s)%%', $usedEnvs));
         /** @var array<string, string> $mappingTypes */
         $mappingTypes = $bag->unescapeValue($builder->resolveEnvPlaceholders($definition->getArgument(3), '%%env(%s)%%', $usedEnvs));
+        /** @var array<string, array{class: string}> $types */
+        $types = $bag->unescapeValue($builder->resolveEnvPlaceholders($builder->getParameter('doctrine.dbal.connection_factory.types'), '%%env(%s)%%', $usedEnvs));
+        /** @var array<string, string> $schemeMap */
+        $schemeMap = $bag->unescapeValue($builder->resolveEnvPlaceholders($builder->getDefinition('doctrine.dbal.connection_factory.dsn_parser')->getArgument(0), '%%env(%s)%%', $usedEnvs));
 
         $required = [];
         foreach ($usedEnvs as $env) {
@@ -101,11 +106,6 @@ final readonly class PluginDatabaseConnection
             $required = [...$required, ...self::defaultParameterNames($env)];
         }
         $required = array_intersect_key($parameters, array_flip($required));
-
-        /** @var array<string, array{class: string}> $types */
-        $types = $builder->getParameter('doctrine.dbal.connection_factory.types');
-        /** @var array<string, string> $schemeMap */
-        $schemeMap = $builder->getDefinition('doctrine.dbal.connection_factory.dsn_parser')->getArgument(0);
 
         return new self($params, $mappingTypes, $required, $types, $schemeMap);
     }
@@ -125,12 +125,16 @@ final readonly class PluginDatabaseConnection
         $params = $this->resolveEnv($builder, $this->params);
         /** @var array<string, string> $mappingTypes */
         $mappingTypes = $this->resolveEnv($builder, $this->mappingTypes);
+        /** @var array<string, array{class: string}> $types */
+        $types = $this->resolveEnv($builder, $this->types);
+        /** @var array<string, string> $schemeMap */
+        $schemeMap = $this->resolveEnv($builder, $this->schemeMap);
 
         if (array_key_exists('url', $params) && '' === (string) $params['url']) {
             return null;
         }
 
-        return (new ConnectionFactory($this->types, new DsnParser($this->schemeMap)))
+        return (new ConnectionFactory($types, new DsnParser($schemeMap)))
             ->createConnection($params, null, null, $mappingTypes);
     }
 
