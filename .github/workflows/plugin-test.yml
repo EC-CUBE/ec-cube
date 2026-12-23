@@ -88,6 +88,10 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
+          ## Xdebug を読み込むと PHP 全体が遅くなり, opcache が無効な php -S (CLI SAPI) はリクエストごとに
+          ## 全ファイルをコンパイルし直すため, Xdebug を外し CLI でも opcache を有効にする
+          coverage: none
+          ini-values: opcache.enable_cli=1, opcache.revalidate_freq=0
           extensions: redis
 
       - name: Initialize Composer
@@ -152,7 +156,7 @@ jobs:
           MAILER_URL: 'smtp://127.0.0.1:1025'
           ECCUBE_PACKAGE_API_URL: 'http://127.0.0.1:8080'
           ECCUBE_AUTH_MAGIC: ${{ env.ECCUBE_AUTH_MAGIC }}
-        run: php -S 127.0.0.1:8000 codeception/router.php &
+        run: php -S 127.0.0.1:8000 e2e/router.php &
 
       ## ${PWD}/repos does not exist so service cannot be started
       - name: Run package-api
@@ -169,7 +173,7 @@ jobs:
           ECCUBE_PROJECT_DIR: ${{ github.workspace }}
           ECCUBE_ADMIN_ROUTE: admin
           REPOS_DIR: ${{ github.workspace }}/repos
-          PLUGIN_DATA_DIR: ${{ github.workspace }}/codeception/_data/plugins
+          PLUGIN_DATA_DIR: ${{ github.workspace }}/e2e/fixtures/plugins
           ECCUBE_PACKAGE_API_URL: 'http://127.0.0.1:8080'
           METHOD: ${{ matrix.method }}
 
@@ -254,6 +258,10 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
+          ## Xdebug を読み込むと PHP 全体が遅くなり, opcache が無効な php -S (CLI SAPI) はリクエストごとに
+          ## 全ファイルをコンパイルし直すため, Xdebug を外し CLI でも opcache を有効にする
+          coverage: none
+          ini-values: opcache.enable_cli=1, opcache.revalidate_freq=0
           extensions: redis
 
       - name: Initialize Composer
@@ -318,7 +326,7 @@ jobs:
           MAILER_URL: 'smtp://127.0.0.1:1025'
           ECCUBE_PACKAGE_API_URL: 'http://127.0.0.1:8080'
           ECCUBE_AUTH_MAGIC: ${{ env.ECCUBE_AUTH_MAGIC }}
-        run: php -S 127.0.0.1:8000 codeception/router.php &
+        run: php -S 127.0.0.1:8000 e2e/router.php &
 
       - name: Run package-api
         run: |
@@ -334,7 +342,7 @@ jobs:
           ECCUBE_PROJECT_DIR: ${{ github.workspace }}
           ECCUBE_ADMIN_ROUTE: admin
           REPOS_DIR: ${{ github.workspace }}/repos
-          PLUGIN_DATA_DIR: ${{ github.workspace }}/codeception/_data/plugins
+          PLUGIN_DATA_DIR: ${{ github.workspace }}/e2e/fixtures/plugins
           ECCUBE_PACKAGE_API_URL: 'http://127.0.0.1:8080'
           METHOD: ${{ matrix.method }}
 
@@ -420,6 +428,10 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
+          ## Xdebug を読み込むと PHP 全体が遅くなり, opcache が無効な php -S (CLI SAPI) はリクエストごとに
+          ## 全ファイルをコンパイルし直すため, Xdebug を外し CLI でも opcache を有効にする
+          coverage: none
+          ini-values: opcache.enable_cli=1, opcache.revalidate_freq=0
           extensions: redis
 
       - name: Initialize Composer
@@ -484,7 +496,7 @@ jobs:
           MAILER_URL: 'smtp://127.0.0.1:1025'
           ECCUBE_PACKAGE_API_URL: 'http://127.0.0.1:8080'
           ECCUBE_AUTH_MAGIC: ${{ env.ECCUBE_AUTH_MAGIC }}
-        run: php -S 127.0.0.1:8000 codeception/router.php &
+        run: php -S 127.0.0.1:8000 e2e/router.php &
 
       - name: Run package-api
         run: |
@@ -500,7 +512,7 @@ jobs:
           ECCUBE_PROJECT_DIR: ${{ github.workspace }}
           ECCUBE_ADMIN_ROUTE: admin
           REPOS_DIR: ${{ github.workspace }}/repos
-          PLUGIN_DATA_DIR: ${{ github.workspace }}/codeception/_data/plugins
+          PLUGIN_DATA_DIR: ${{ github.workspace }}/e2e/fixtures/plugins
           ECCUBE_PACKAGE_API_URL: 'http://127.0.0.1:8080'
           METHOD: ${{ matrix.method }}
 
@@ -588,6 +600,10 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
+          ## Xdebug を読み込むと PHP 全体が遅くなり, opcache が無効な php -S (CLI SAPI) はリクエストごとに
+          ## 全ファイルをコンパイルし直すため, Xdebug を外し CLI でも opcache を有効にする
+          coverage: none
+          ini-values: opcache.enable_cli=1, opcache.revalidate_freq=0
           extensions: redis
 
       - name: Initialize Composer
@@ -652,7 +668,7 @@ jobs:
           MAILER_URL: 'smtp://127.0.0.1:1025'
           ECCUBE_PACKAGE_API_URL: 'http://127.0.0.1:8080'
           ECCUBE_AUTH_MAGIC: ${{ env.ECCUBE_AUTH_MAGIC }}
-        run: php -S 127.0.0.1:8000 codeception/router.php &
+        run: php -S 127.0.0.1:8000 e2e/router.php &
 
       - name: Run package-api
         run: |
@@ -668,7 +684,7 @@ jobs:
           ECCUBE_PROJECT_DIR: ${{ github.workspace }}
           ECCUBE_ADMIN_ROUTE: admin
           REPOS_DIR: ${{ github.workspace }}/repos
-          PLUGIN_DATA_DIR: ${{ github.workspace }}/codeception/_data/plugins
+          PLUGIN_DATA_DIR: ${{ github.workspace }}/e2e/fixtures/plugins
           ECCUBE_PACKAGE_API_URL: 'http://127.0.0.1:8080'
           METHOD: ${{ matrix.method }}
 
@@ -746,6 +762,10 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
+          ## Xdebug を読み込むと PHP 全体が遅くなり, opcache が無効な php -S (CLI SAPI) はリクエストごとに
+          ## 全ファイルをコンパイルし直すため, Xdebug を外し CLI でも opcache を有効にする
+          coverage: none
+          ini-values: opcache.enable_cli=1, opcache.revalidate_freq=0
           github-token: ''
 
       - name: Initialize Composer
@@ -809,7 +829,7 @@ jobs:
           DATABASE_CHARSET: ${{ matrix.database_charset }}
           MAILER_URL: 'smtp://127.0.0.1:1025'
           ECCUBE_PACKAGE_API_URL: 'http://127.0.0.1:8080'
-        run: php -S 127.0.0.1:8000 codeception/router.php &
+        run: php -S 127.0.0.1:8000 e2e/router.php &
 
       - name: Run package-api
         run: |
@@ -825,7 +845,7 @@ jobs:
           ECCUBE_PROJECT_DIR: ${{ github.workspace }}
           ECCUBE_ADMIN_ROUTE: admin
           REPOS_DIR: ${{ github.workspace }}/repos
-          PLUGIN_DATA_DIR: ${{ github.workspace }}/codeception/_data/plugins
+          PLUGIN_DATA_DIR: ${{ github.workspace }}/e2e/fixtures/plugins
           ECCUBE_PACKAGE_API_URL: 'http://127.0.0.1:8080'
 
       - name: Upload traces
@@ -902,6 +922,10 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
+          ## Xdebug を読み込むと PHP 全体が遅くなり, opcache が無効な php -S (CLI SAPI) はリクエストごとに
+          ## 全ファイルをコンパイルし直すため, Xdebug を外し CLI でも opcache を有効にする
+          coverage: none
+          ini-values: opcache.enable_cli=1, opcache.revalidate_freq=0
           github-token: ''
 
       - name: Initialize Composer
@@ -965,7 +989,7 @@ jobs:
           DATABASE_CHARSET: ${{ matrix.database_charset }}
           MAILER_URL: 'smtp://127.0.0.1:1025'
           ECCUBE_PACKAGE_API_URL: 'http://127.0.0.1:8080'
-        run: php -S 127.0.0.1:8000 codeception/router.php &
+        run: php -S 127.0.0.1:8000 e2e/router.php &
 
       - name: Run package-api
         run: |
@@ -981,7 +1005,7 @@ jobs:
           ECCUBE_PROJECT_DIR: ${{ github.workspace }}
           ECCUBE_ADMIN_ROUTE: admin
           REPOS_DIR: ${{ github.workspace }}/repos
-          PLUGIN_DATA_DIR: ${{ github.workspace }}/codeception/_data/plugins
+          PLUGIN_DATA_DIR: ${{ github.workspace }}/e2e/fixtures/plugins
           ECCUBE_PACKAGE_API_URL: 'http://127.0.0.1:8080'
 
       - name: Upload traces

@@ -975,8 +975,6 @@ admin.order.shipping_status: 出荷状況
 admin.order.delivery: お届け先
 admin.order.not_payment: 未入金
 admin.order.unshipped: 未出荷
-admin.order.delete__confirm_title: 注文情報を削除します
-admin.order.delete__confirm_message: 注文情報を削除してよろしいですか？
 admin.order.delete_item__confirm_message: "明細は注文から削除されます。「%name%」を削除してよろしいですか？"
 admin.order.change_payment_method_message: お支払方法の変更に伴う手数料の変更は手動にてお願いします
 admin.order.non_member: 非会員
@@ -1170,6 +1168,7 @@ admin.content.page_meta_metatag_placeholder: |
     <meta property="product:product_link" content="{{ url('product_detail', {'id': Product.id}) }}"/>
     <meta property="product:retailer_title" content="{{ BaseInfo.shop_name }}"/>
 admin.content.page_file_name_exists: 同じファイル名のデータが存在しています。別のファイル名を入力してください。
+admin.content.page_file_name_namespace_not_allowed: ファイル名の先頭に「@」は使用できません。
 admin.content.css__card_title: CSS設定
 admin.content.js__card_title: JavaScript設定
 admin.content.block_name: ブロック名

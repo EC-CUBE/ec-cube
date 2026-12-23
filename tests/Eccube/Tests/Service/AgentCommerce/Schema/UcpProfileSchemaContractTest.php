@@ -15,6 +15,8 @@ declare(strict_types=1);
 
 namespace Eccube\Tests\Service\AgentCommerce\Schema;
 
+use Eccube\Entity\BaseInfo;
+use Eccube\Repository\BaseInfoRepository;
 use Eccube\Service\AgentCommerce\Discovery\PaymentHandlerRegistryInterface;
 use Eccube\Service\AgentCommerce\Discovery\UcpProfileBuilder;
 use Eccube\Service\AgentCommerce\Security\AgentCommerceMessageSignerInterface;
@@ -40,7 +42,7 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
  * schema では担保できないもの (手書き断言の担当):
  * - `capabilities` は business_schema の required ではない (required は services / payment_handlers のみ)
  *   ため、capability が丸ごと消える退行は schema 検証を通過する. capability の有無は
- *   UcpDiscoveryControllerTest (testCatalogCapabilityAndServiceAlwaysDeclared 等) が担保する.
+ *   UcpDiscoveryControllerTest (testCatalogCapabilityAndShoppingServiceAlwaysDeclared 等) が担保する.
  * - レジストリキーの reverse-domain 制約は `propertyNames` で表現されており、justinrainbow/json-schema は
  *   評価しない (README「評価されないキーワード」参照). UcpDiscoveryControllerTest::testRegistryKeysAreReverseDomain が担保する.
  *
@@ -55,7 +57,7 @@ final class UcpProfileSchemaContractTest extends TestCase
 
     private const BUSINESS_SCHEMA_REF = 'https://ucp.dev/schemas/ucp.json#/$defs/business_schema';
 
-    private const CATALOG_SEARCH_URL = 'https://shop.example/catalog/search';
+    private const CATALOG_SEARCH_URL = 'https://shop.example/ucp/catalog/search';
 
     public function testProfileMatchesUcpBusinessSchema(): void
     {
@@ -65,6 +67,21 @@ final class UcpProfileSchemaContractTest extends TestCase
             self::BUSINESS_SCHEMA_REF,
             $ucp,
             'The ucp member of a business profile MUST satisfy ucp.json#/$defs/business_schema (registries keyed by reverse-domain name whose values are arrays of entries).'
+        );
+    }
+
+    /**
+     * ucp_checkout_enabled のときに加わる checkout capability のエントリも schema に適合する.
+     */
+    public function testProfileAdvertisingCheckoutMatchesUcpBusinessSchema(): void
+    {
+        $ucp = $this->buildProfile(checkoutEnabled: true)['ucp'];
+        $this->assertArrayHasKey(UcpProfileBuilder::CHECKOUT_CAPABILITY, $ucp['capabilities'], 'checkout capability を広告する profile を検証する前提');
+
+        $this->assertValidUcp(
+            self::BUSINESS_SCHEMA_REF,
+            $ucp,
+            'A business profile advertising dev.ucp.shopping.checkout MUST satisfy ucp.json#/$defs/business_schema.'
         );
     }
 
@@ -162,10 +179,11 @@ final class UcpProfileSchemaContractTest extends TestCase
      * 既定では決済ハンドラ 1 件 (UcpPaymentHandlerDiscoveryRegistry と同じ最小エントリ {id, version}) を広告する.
      *
      * @param array<string, list<array<string, mixed>>>|null $paymentHandlers null なら既定の 1 件
+     * @param bool                                           $checkoutEnabled BaseInfo の ucp_checkout_enabled (checkout capability の広告ゲート)
      *
      * @return array<string, mixed>
      */
-    private function buildProfile(?array $paymentHandlers = null): array
+    private function buildProfile(?array $paymentHandlers = null, bool $checkoutEnabled = false): array
     {
         $paymentHandlers ??= [
             'dev.ucp.payment.card' => [
@@ -182,6 +200,9 @@ final class UcpProfileSchemaContractTest extends TestCase
         $urlGenerator = $this->createStub(UrlGeneratorInterface::class);
         $urlGenerator->method('generate')->willReturn(self::CATALOG_SEARCH_URL);
 
-        return (new UcpProfileBuilder($signer, $registry, $urlGenerator))->build();
+        $baseInfoRepository = $this->createStub(BaseInfoRepository::class);
+        $baseInfoRepository->method('get')->willReturn((new BaseInfo())->setUcpCheckoutEnabled($checkoutEnabled));
+
+        return (new UcpProfileBuilder($signer, $registry, $urlGenerator, $baseInfoRepository))->build();
     }
 }

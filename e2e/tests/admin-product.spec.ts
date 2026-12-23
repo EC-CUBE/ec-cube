@@ -1,4 +1,6 @@
-import { test, expect } from '@playwright/test';
+// UI からは見えない dtb_product_stock の重複を検証するため db fixture を使う
+// (EA0310-UC02-T03)。db を引数に取らないテストでは接続されない。
+import { test, expect } from '../fixtures/db-test';
 import { ADMIN_ROUTE } from '../config/default.config';
 import path from 'path';
 
@@ -802,10 +804,120 @@ test.describe('Admin Product (EA03)', () => {
     await expect(page.locator('#page_admin_product_product_class table')).not.toBeVisible();
   });
 
-  test.fixme('product_一覧からの規格編集_規格あり_重複在庫の修正 - EA0310-UC02-T03', async ({ page }) => {
-    // Codeception marks this as incomplete:
-    // "ローカルで通るが何故かGitHub Actionsでエラーになるためスキップ"
-    // See: https://github.com/EC-CUBE/ec-cube/issues/6150
+  test('product_一覧からの規格編集_規格あり_重複在庫の修正 - EA0310-UC02-T03', async ({ page, db }) => {
+    // 規格を「無効化 → 再度有効化」すると dtb_product_stock が二重に登録され、
+    // 在庫数がズレる不具合の回帰テスト（修正は #6029）。
+    // 重複は画面に出ないので DB を直接見る。
+    // 元の商品を壊さないよう複製してから操作する。
+    // 複製元は DB から決める。商品名で検索して先頭行を複製すると、
+    // 直前の EA0310-UC02-T01 が同じ商品を複製して規格を初期化しているため、
+    // 検索結果の並び順によっては「規格を持たない複製」を掴んで成立しない。
+    const [base] = await db.fetchAll(
+      `SELECT p.id, p.name
+         FROM dtb_product p
+         JOIN dtb_product_class pc ON pc.product_id = p.id
+        WHERE pc.class_category_id1 IS NOT NULL
+          AND pc.visible = true
+        GROUP BY p.id, p.name
+        ORDER BY p.id
+        LIMIT 1`
+    );
+    expect(base, '規格を持つ商品がフィクスチャに存在する').toBeTruthy();
+    const baseProductId = String(base.id);
+
+    await goProductList(page);
+    await searchProduct(page, String(base.name));
+    await expect(page.locator(searchResultMsg)).toContainText(/検索結果：\d+件が該当しました/);
+
+    // 先頭行ではなく商品 ID で行を特定して複製する
+    // （複製ボタンの title は <a> ではなくラッパの div に付いているので data-bs-target で取る）
+    const copyModal = page.locator(`#confirmModal-${baseProductId}`);
+    await page.locator(`#ex-product-${baseProductId} a[data-bs-target="#confirmModal-${baseProductId}"]`).click();
+    await expect(copyModal).toBeVisible();
+    await copyModal.locator(`a[href$="/product/product/${baseProductId}/copy"]`).click();
+    await page.waitForLoadState('load');
+    await expect(page.locator('.alert-success')).toContainText('商品を複製しました');
+
+    // 複製した商品の規格管理へ。
+    // 規格管理リンクは data-action="confirm" で、product.twig の confirmFormChange が
+    // 必ず移動確認モーダルを開いて遷移を止める（クリックだけでは遷移しない）。
+    await page.locator('#standardConfig a[href*="product/class"]').click();
+    const confirmModal = page.locator('#confirmFormChangeModal');
+    await expect(confirmModal).toBeVisible();
+    await confirmModal.locator('a[data-action="save"]').click();
+    await page.waitForURL(/\/product\/product\/class\/\d+/);
+    await expect(page.locator(pageTitle)).toContainText('商品規格登録');
+    await expect(page.locator('#page_admin_product_product_class table')).toBeVisible();
+
+    // 検証対象の商品 ID は URL から取る（規格は削除・再作成されるため画面に ID は出ない）
+    const productId = page.url().match(/\/product\/product\/class\/(\d+)/)?.[1] ?? '';
+    expect(productId, '商品 ID を URL から取得できる').not.toBe('');
+
+    const row = 0;
+    const checked = page.locator(`#product_class_matrix_product_classes_${row}_checked`);
+    const stockUnlimited = page.locator(`#product_class_matrix_product_classes_${row}_stock_unlimited`);
+    const stock = page.locator(`#product_class_matrix_product_classes_${row}_stock`);
+    const price02 = page.locator(`#product_class_matrix_product_classes_${row}_price02`);
+    const save = page.locator('button[name="product_class_matrix[save]"]');
+
+    // 1. 在庫数無制限にして登録
+    await stockUnlimited.check();
+    await save.click();
+    await page.waitForLoadState('load');
+
+    // 2. 在庫数無制限を外して個数を入れて登録（無制限のままだと stock が disabled になる）
+    await stockUnlimited.uncheck();
+    await stock.fill('100');
+    await save.click();
+    await page.waitForLoadState('load');
+
+    // 3. 規格を無効化して登録（ここで ProductClass が削除される）
+    await checked.uncheck();
+    await save.click();
+    await page.waitForLoadState('load');
+
+    // 4. 規格を再度有効化し、個数と販売価格を入れて登録（ここで重複在庫が発生していた）
+    await checked.check();
+    await stock.fill('10');
+    await price02.fill('5000');
+    await save.click();
+    await page.waitForLoadState('load');
+    await expect(page.locator('.alert-success')).toContainText('保存しました');
+
+    // 1 つの規格に対して在庫レコードが 2 件以上ある状態になっていないこと
+    const duplicated = await db.fetchOne(
+      `SELECT COUNT(*) AS count FROM (
+         SELECT ps.product_class_id
+           FROM dtb_product_stock ps
+           JOIN dtb_product_class pc ON pc.id = ps.product_class_id
+          WHERE pc.product_id = ?
+          GROUP BY ps.product_class_id
+         HAVING COUNT(*) > 1
+       ) AS duplicated`,
+      [productId]
+    );
+    expect(Number(duplicated)).toBe(0);
+
+    // 在庫の有無 (dtb_product_class.in_stock) が在庫数 (dtb_product_stock.stock) とズレていないこと
+    const mismatched = await db.fetchOne(
+      `SELECT COUNT(*) AS count
+         FROM dtb_product_class pc
+         JOIN dtb_product_stock ps ON ps.product_class_id = pc.id
+        WHERE pc.product_id = ?
+          AND pc.stock_unlimited = false
+          AND pc.in_stock <> (ps.stock >= 1)`,
+      [productId]
+    );
+    expect(Number(mismatched)).toBe(0);
+
+    // 最後に入力した個数が在庫として残っていること
+    const stocks = await db.fetchAll(
+      `SELECT ps.stock FROM dtb_product_stock ps
+         JOIN dtb_product_class pc ON pc.id = ps.product_class_id
+        WHERE pc.product_id = ?`,
+      [productId]
+    );
+    expect(stocks.map((r) => Number(r.stock))).toContain(10);
   });
 
   test('product_商品の一括削除_正常', async ({ page }) => {
@@ -980,6 +1092,105 @@ test.describe('Admin Product (EA03)', () => {
     await expect(page.locator(nameSelector(3))).toContainText(name3);
     await expect(page.locator(nameSelector(4))).toContainText(name4);
     await expect(page.locator(nameSelector(5))).toContainText(name5);
+  });
+
+  test('product_カテゴリFAQ 並び替えと表示順 - EA0305-UC04-T01', async ({ page }) => {
+    // カテゴリ 1 (フィクスチャ) の FAQ 編集画面
+    await page.goto(`/${adminRoute}/product/category/1/faq`);
+    await page.waitForLoadState('load');
+    await expect(page.locator(pageTitle)).toContainText('カテゴリFAQ');
+
+    const prefix = 'e2e_faq_';
+    const suffix = String(Date.now());
+    const questionA = `${prefix}a_${suffix}`;
+    const questionB = `${prefix}b_${suffix}`;
+    const items = page.locator('.faq-collection__item');
+    const sortNos = async () => (await items.locator('.sort-no').evaluateAll(
+      (els) => els.map((el) => (el as HTMLInputElement).value),
+    ));
+    const questions = async () => (await items.locator('input[type="text"]').evaluateAll(
+      (els) => els.map((el) => (el as HTMLInputElement).value),
+    ));
+    const expectSequential = (values: string[]) => {
+      expect(values).toEqual(values.map((_, i) => String(i + 1)));
+    };
+
+    const moveUp = async (index: number) => {
+      await page.evaluate(() => document.querySelectorAll('.tooltip').forEach((el) => el.remove()));
+      await items.nth(index).locator('a.action-up').click();
+    };
+
+    try {
+      // 既存行は表示順の昇順 (1..n) で並んでいる
+      const initialCount = await items.count();
+      expectSequential(await sortNos());
+
+      // 2 行追加すると末尾に付き、表示順が採番される
+      await page.locator('.faq-collection__add').click();
+      await page.locator('.faq-collection__add').click();
+      await expect(items).toHaveCount(initialCount + 2);
+      const rowA = items.nth(initialCount);
+      const rowB = items.nth(initialCount + 1);
+      await rowA.locator('input[type="text"]').fill(questionA);
+      await rowA.locator('textarea').fill('answer A');
+      await rowB.locator('input[type="text"]').fill(questionB);
+      await rowB.locator('textarea').fill('answer B');
+      expectSequential(await sortNos());
+
+      // 末尾の行を ↑ で 1 つ上げると、表示順が振り直される
+      await moveUp(initialCount + 1);
+      expect((await questions()).slice(initialCount)).toEqual([questionB, questionA]);
+      expectSequential(await sortNos());
+
+      // 保存した表示順で再表示される (サーバが表示順の昇順で返す)
+      await page.getByRole('button', { name: '登録' }).click();
+      await page.waitForLoadState('load');
+      await expect(page.locator('.alert-success')).toContainText('保存しました');
+      await page.goto(`/${adminRoute}/product/category/1/faq`);
+      await page.waitForLoadState('load');
+      await expect(items).toHaveCount(initialCount + 2);
+      expect((await questions()).slice(initialCount)).toEqual([questionB, questionA]);
+      expectSequential(await sortNos());
+
+      // 入力エラーで再描画されると、JS が表示順の昇順に並べ直す。
+      // 保存済みの行は入力エラー時にフォームの添字順 (保存時の順) のまま描画され、
+      // hidden の表示順だけが送信値になる。並べ直しは画面側の初期ソートだけが担う。
+      await moveUp(initialCount + 1);
+      expect((await questions()).slice(initialCount)).toEqual([questionA, questionB]);
+      await items.nth(initialCount).locator('textarea').fill('');
+      // required 属性のブラウザ側検証を外し、サーバ側の検証エラーで再描画させる
+      await page.locator('#form1').evaluate((form) => { (form as HTMLFormElement).noValidate = true; });
+      const [response] = await Promise.all([
+        page.waitForResponse((r) => r.request().method() === 'POST' && /category\/1\/faq/.test(r.url())),
+        page.getByRole('button', { name: '登録' }).click(),
+      ]);
+      await page.waitForLoadState('load');
+      await expect(items.locator('.invalid-feedback').first()).toBeVisible();
+      // サーバの描画は保存時の順 (B, A) のまま
+      const html = await response.text();
+      expect(html.indexOf(questionB)).toBeGreaterThan(-1);
+      expect(html.indexOf(questionB)).toBeLessThan(html.indexOf(questionA));
+      // 画面では JS が表示順の昇順 (A, B) に並べ直している
+      await expect(items).toHaveCount(initialCount + 2);
+      expect((await questions()).slice(initialCount)).toEqual([questionA, questionB]);
+      expectSequential(await sortNos());
+    } finally {
+      // 後片付け: このテストが追加した行 (途中で失敗した回の残りも含む) を削除して保存する
+      await page.goto(`/${adminRoute}/product/category/1/faq`);
+      await page.waitForLoadState('load');
+      await page.evaluate(() => document.querySelectorAll('.tooltip').forEach((el) => el.remove()));
+      const testRows = items.filter({ has: page.locator(`input[type="text"][value^="${prefix}"]`) });
+      const testRowCount = await testRows.count();
+      for (let i = testRowCount - 1; i >= 0; i--) {
+        await testRows.nth(i).locator('.faq-collection__remove').click();
+      }
+      if (testRowCount > 0) {
+        await page.getByRole('button', { name: '登録' }).click();
+        await page.waitForLoadState('load');
+        await expect(page.locator('.alert-success')).toContainText('保存しました');
+      }
+      await expect(items.filter({ has: page.locator(`input[type="text"][value^="${prefix}"]`) })).toHaveCount(0);
+    }
   });
 
   test('product_カテゴリ表示順の変更 - EA0305-UC03-T01', async ({ page }) => {

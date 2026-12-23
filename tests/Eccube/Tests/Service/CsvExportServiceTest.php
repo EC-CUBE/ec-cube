@@ -15,9 +15,12 @@ declare(strict_types=1);
 
 namespace Eccube\Tests\Service;
 
+use Doctrine\Persistence\Proxy;
 use Eccube\Entity\Csv;
 use Eccube\Entity\Master\CsvType;
 use Eccube\Entity\Order;
+use Eccube\Entity\Product;
+use Eccube\Entity\ProductClass;
 use Eccube\Repository\BaseInfoRepository;
 use Eccube\Repository\CsvRepository;
 use Eccube\Repository\OrderRepository;
@@ -140,5 +143,69 @@ final class CsvExportServiceTest extends AbstractServiceTestCase
         $this->expected = count($Result);
         $this->actual = count($File);
         $this->verify();
+    }
+
+    /**
+     * exportData() のシグネチャを変えないことのテスト.
+     *
+     * 引数を足すと, 足す前のシグネチャで exportData() を override しているクラスが
+     * PHP の互換性チェックで fatal error になる. paginate のオプションは setPaginateOptions() で渡す.
+     *
+     * @see https://github.com/EC-CUBE/ec-cube/pull/7070
+     */
+    public function testExportDataKeepsSignature(): void
+    {
+        $Method = new \ReflectionMethod(CsvExportService::class, 'exportData');
+
+        $this->assertSame(1, $Method->getNumberOfParameters());
+    }
+
+    /**
+     * setPaginateOptions() の設定が 1 回の exportData() だけで破棄されることのテスト.
+     *
+     * サービスは共有インスタンスのため, 残ると同じリクエストで続けて出力する別の CSV に効いてしまう.
+     */
+    public function testPaginateOptionsAreResetAfterExport(): void
+    {
+        $this->createOrder($this->createCustomer());
+
+        $this->csvExportService->initCsvType(CsvType::CSV_TYPE_ORDER);
+        $this->csvExportService->setExportQueryBuilder($this->orderRepository->createQueryBuilder('o'));
+        $this->csvExportService->setPaginateOptions(['wrap-queries' => true]);
+        $this->csvExportService->exportData(function (): void {
+        });
+
+        $Property = new \ReflectionProperty(CsvExportService::class, 'paginateOptions');
+        $this->assertSame([], $Property->getValue($this->csvExportService));
+    }
+
+    public function testGetDataResolvesRealClassNameOfProxy(): void
+    {
+        $Product = $this->createProduct('プロキシ商品');
+        $productId = $Product->getId();
+        $this->entityManager->clear();
+
+        // 識別子だけで参照すると未初期化のプロキシ (Proxies\__CG__\Eccube\Entity\Product) が返る
+        $Proxy = $this->entityManager->getReference(Product::class, $productId);
+        $this->assertInstanceOf(Proxy::class, $Proxy);
+        $this->assertInstanceOf(Product::class, $Proxy);
+
+        $Csv = new Csv();
+        $Csv->setEntityName(Product::class);
+        $Csv->setFieldName('name');
+
+        // プロキシのクラス名ではなく実エンティティのクラス名で dtb_csv.entity_name と比較されること
+        $this->assertSame('プロキシ商品', $this->csvExportService->getData($Csv, $Proxy));
+    }
+
+    public function testGetDataReturnsNullWhenEntityNameDoesNotMatch(): void
+    {
+        $Product = $this->createProduct();
+
+        $Csv = new Csv();
+        $Csv->setEntityName(ProductClass::class);
+        $Csv->setFieldName('name');
+
+        $this->assertNull($this->csvExportService->getData($Csv, $Product));
     }
 }

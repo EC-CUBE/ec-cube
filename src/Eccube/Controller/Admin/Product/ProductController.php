@@ -25,7 +25,6 @@ use Eccube\Entity\Product;
 use Eccube\Entity\ProductCategory;
 use Eccube\Entity\ProductClass;
 use Eccube\Entity\ProductImage;
-use Eccube\Entity\ProductStock;
 use Eccube\Entity\ProductTag;
 use Eccube\Event\EccubeEvents;
 use Eccube\Event\EventArgs;
@@ -185,12 +184,7 @@ class ProductController extends AbstractController
 
         $qb = $this->productRepository->getQueryBuilderBySearchDataForAdmin($searchData);
 
-        // null を配列オフセットに使うのは PHP 8.5 で非推奨。null は '' として扱われるため挙動は変わらない
-        $sortKey = $searchData['sortkey'] ?? '';
-        $paginate_options = ['wrap-queries' => true];
-        if (empty($this->productRepository::COLUMNS[$sortKey]) || $sortKey == 'code' || $sortKey == 'status') {
-            $paginate_options = [];
-        }
+        $paginate_options = $this->createPaginateOptions($this->extractSortKey($searchData));
 
         $event = new EventArgs(
             [
@@ -413,13 +407,9 @@ class ProductController extends AbstractController
                 ->setVisible(true)
                 ->setStockUnlimited(true)
                 ->setProduct($Product);
-            $ProductStock = new ProductStock();
-            $ProductClass->setProductStock($ProductStock);
-            $ProductStock->setProductClass($ProductClass);
         } else {
             $Product = $this->productRepository->findWithSortedClassCategories($id);
             $ProductClass = null;
-            $ProductStock = null;
             if (!$Product) {
                 throw new NotFoundHttpException();
             }
@@ -439,7 +429,6 @@ class ProductController extends AbstractController
                 if ($this->BaseInfo->isOptionProductTaxRule() && $ProductClass->getTaxRule()) {
                     $ProductClass->setTaxRate($ProductClass->getTaxRule()->getTaxRate());
                 }
-                $ProductStock = $ProductClass->getProductStock();
             }
         }
 
@@ -519,14 +508,10 @@ class ProductController extends AbstractController
                     }
                     $this->entityManager->persist($ProductClass);
 
-                    // 在庫情報を作成
-                    if (!$ProductClass->isStockUnlimited()) {
-                        $ProductStock->setStock($ProductClass->getStock());
-                    } else {
-                        // 在庫無制限時はnullを設定
-                        $ProductStock->setStock(null);
-                    }
-                    $this->entityManager->persist($ProductStock);
+                    // 在庫情報を作成 (在庫数は ProductStock に保持され, 無ければ作成される)
+                    // 在庫無制限時はnullを設定
+                    $ProductClass->setStock($ProductClass->isStockUnlimited() ? null : $ProductClass->getStock());
+                    $this->entityManager->persist($ProductClass->getProductStock());
                 }
 
                 // カテゴリの登録
@@ -865,6 +850,8 @@ class ProductController extends AbstractController
                     $Stock = $Class->getProductStock();
                     $CopyStock = clone $Stock;
                     $CopyStock->setProductClass($Class);
+                    // Product::copy() は複製元の ProductStock を参照したままのため, 複製した在庫に付け替える
+                    $Class->setProductStock($CopyStock);
                     $this->entityManager->persist($CopyStock);
 
                     $TaxRule = $Class->getTaxRule();
@@ -935,8 +922,17 @@ class ProductController extends AbstractController
         // タイムアウトを無効にする.
         set_time_limit(0);
 
+        // 一覧画面と同じ paginate オプションを使う.
+        // sortkey は HiddenType なので, セッションに入っている値をそのまま参照できる.
+        $sortKey = $this->extractSortKey($this->session->get('eccube.admin.product.search', []));
+        $paginate_options = $this->createPaginateOptions($sortKey);
+
+        // ProductClass 側 (ProductStock を含む) の列でソートしている場合は, その列を select 句に載せる必要がある.
+        $sortColumn = $this->productRepository::COLUMNS[$sortKey] ?? '';
+        $hiddenSortColumn = $sortColumn !== '' && !str_starts_with($sortColumn, 'p.') ? $sortColumn : null;
+
         $response = new StreamedResponse();
-        $response->setCallback(function () use ($request): void {
+        $response->setCallback(function () use ($request, $paginate_options, $hiddenSortColumn): void {
             // CSV種別を元に初期化.
             $this->csvExportService->initCsvType(CsvType::CSV_TYPE_PRODUCT);
 
@@ -963,6 +959,9 @@ class ProductController extends AbstractController
             // http://uedatakeshi.blogspot.jp/2010/04/distinct-oeder-by-postgresmysql.html
             $qb->resetDQLPart('select');
 
+            // stock_status は SearchProductType に無く, コアからは設定されない
+            // (管理画面の在庫切れ絞り込みは別キーの stock を使う). プラグイン等が
+            // セッションへ入れたときだけ通る経路なので, 従来の形を維持する.
             if ($isOutOfStock) {
                 $qb->select('p, pc')
                     ->distinct();
@@ -970,8 +969,19 @@ class ProductController extends AbstractController
                 $qb->select('p')
                     ->distinct();
             }
+
+            // ProductClass 側 (ProductStock を含む) の列でソートしている場合は, その列を HIDDEN で select 句に載せる.
+            // DISTINCT と併用するため, ORDER BY の対象が select 句に無いと
+            // PostgreSQL が「ORDER BY expressions must appear in select list」で拒否する.
+            // pc を fetch join すると ProductClasses が pc.visible の条件で部分初期化され,
+            // 非表示の規格の行が出力から落ちてしまうため, HIDDEN で取得対象には含めない.
+            // pc を select する stock_status の経路でも ps は select 句に無いため, 分岐によらず載せる.
+            if ($hiddenSortColumn !== null) {
+                $qb->addSelect($hiddenSortColumn.' AS HIDDEN sort_key_value');
+            }
             // データ行の出力.
             $this->csvExportService->setExportQueryBuilder($qb);
+            $this->csvExportService->setPaginateOptions($paginate_options);
 
             $this->csvExportService->exportData(function ($entity, CsvExportService $csvService) use ($request): void {
                 $Csvs = $csvService->getCsvs();
@@ -1023,6 +1033,38 @@ class ProductController extends AbstractController
         log_info('商品CSV出力ファイル名', [$filename]);
 
         return $response;
+    }
+
+    /**
+     * 検索条件からソートキーを取り出す.
+     *
+     * セッション由来の値も渡るため, 文字列以外は未指定として扱う.
+     * (null をそのまま配列オフセットに使うのは PHP 8.5 で非推奨)
+     */
+    private function extractSortKey(mixed $searchData): string
+    {
+        $sortKey = is_array($searchData) ? $searchData['sortkey'] ?? null : null;
+
+        return is_string($sortKey) ? $sortKey : '';
+    }
+
+    /**
+     * 商品一覧・商品CSVで共通の paginate オプションを組み立てる.
+     *
+     * 商品検索のクエリは ProductClass を to-many で fetch join しているため, ProductClass 側の列
+     * (pc.code, ps.stock) でソートすると LimitSubqueryWalker が例外を投げる.
+     * wrap-queries を有効にするとサブクエリで包まれ, ソートを保ったまま解消できる.
+     * status は association (p.Status) をソート対象にするため, 従来どおり対象外とする.
+     *
+     * @return array<string, mixed>
+     */
+    private function createPaginateOptions(string $sortKey): array
+    {
+        if (empty($this->productRepository::COLUMNS[$sortKey]) || $sortKey === 'status') {
+            return [];
+        }
+
+        return ['wrap-queries' => true];
     }
 
     /**

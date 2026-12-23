@@ -19,7 +19,6 @@ use Eccube\Entity\ProductClass;
 use Eccube\Repository\BaseInfoRepository;
 use Eccube\Tests\EccubeTestCase;
 use Eccube\Tests\Service\AgentCommerce\Schema\SchemaValidatorTrait;
-use PHPUnit\Framework\Attributes\DoesNotPerformAssertions;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -31,10 +30,6 @@ use Symfony\Component\HttpFoundation\Response;
  * ビジネスエラー (在庫超過 = HTTP 200 + messages[]) の応答を対象にする.
  * 散文の MUST に現れない構造制約 (required / enum / oneOf) は schema でしか表現されないため、
  * UcpCheckoutControllerTest の手書き断言とは別に schema そのもので検証する.
- *
- * 既知の未充足要件 (本ファイル末尾の markTestIncomplete 参照) は assertConformsExceptKnownGaps() で
- * 補填してから検証する. 補填は「当該要件がまだ未充足であること」を先に断言するため、修正が landing
- * すると意図的に失敗し、補填の撤去と incomplete テストの有効化を促す.
  *
  * justinrainbow/json-schema は draft 2020-12 の `if` / `then` / `contains` を評価しないため、
  * types/totals.json・types/total.json がそれらで表す制約 (subtotal / total をちょうど 1 件ずつ含む、
@@ -56,11 +51,6 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
 
     private const CHECKOUT_SCHEMA_REF = 'https://ucp.dev/schemas/shopping/checkout.json';
 
-    /**
-     * 既知ギャップ補填時に messages[].code へ入れる仮の値 (freeform code は仕様上許容される).
-     */
-    private const PLACEHOLDER_MESSAGE_CODE = 'eccube_known_gap_placeholder';
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -80,7 +70,7 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
         $this->assertSame(Response::HTTP_CREATED, $this->client->getResponse()->getStatusCode(), $raw);
         $this->assertSame('incomplete', json_decode($raw, true)['status'] ?? null, '住所未確定の create は incomplete を返す前提');
 
-        $this->assertConformsExceptKnownGaps($raw, 'A create response (status=incomplete, provisional totals) MUST satisfy shopping/checkout.json.');
+        $this->assertConformsToCheckoutSchema($raw, 'A create response (status=incomplete, provisional totals) MUST satisfy shopping/checkout.json.');
     }
 
     public function testUpdateToReadyForCompleteResponseMatchesCheckoutSchema(): void
@@ -92,7 +82,7 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
         $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), $raw);
         $this->assertSame('ready_for_complete', json_decode($raw, true)['status'] ?? null, '住所確定後の update は ready_for_complete を返す前提');
 
-        $this->assertConformsExceptKnownGaps($raw, 'An update response (status=ready_for_complete, Order-derived totals) MUST satisfy shopping/checkout.json.');
+        $this->assertConformsToCheckoutSchema($raw, 'An update response (status=ready_for_complete, Order-derived totals) MUST satisfy shopping/checkout.json.');
     }
 
     public function testGetResponseMatchesCheckoutSchema(): void
@@ -103,7 +93,7 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
         $raw = (string) $this->client->getResponse()->getContent();
         $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), $raw);
 
-        $this->assertConformsExceptKnownGaps($raw, 'A get response MUST satisfy shopping/checkout.json.');
+        $this->assertConformsToCheckoutSchema($raw, 'A get response MUST satisfy shopping/checkout.json.');
     }
 
     public function testBusinessErrorResponseMatchesCheckoutSchema(): void
@@ -116,7 +106,7 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
         $this->assertSame(Response::HTTP_CREATED, $this->client->getResponse()->getStatusCode(), 'ビジネスエラーは HTTP 4xx ではなく HTTP 2xx + messages[]');
         $this->assertNotEmpty(json_decode($raw, true)['messages'] ?? [], '在庫超過は messages[] で通知する前提');
 
-        $this->assertConformsExceptKnownGaps($raw, 'A business-error response (HTTP 2xx + messages[]) MUST satisfy shopping/checkout.json including types/message.json.');
+        $this->assertConformsToCheckoutSchema($raw, 'A business-error response (HTTP 2xx + messages[]) MUST satisfy shopping/checkout.json including types/message.json.');
     }
 
     public function testCompleteResponseMatchesCheckoutSchema(): void
@@ -127,7 +117,7 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
         $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), $raw);
         $this->assertSame('completed', json_decode($raw, true)['status'] ?? null, 'complete は completed を返す前提');
 
-        $this->assertConformsExceptKnownGaps($raw, 'A complete response (status=completed, order confirmation) MUST satisfy shopping/checkout.json including types/order_confirmation.json.');
+        $this->assertConformsToCheckoutSchema($raw, 'A complete response (status=completed, order confirmation) MUST satisfy shopping/checkout.json including types/order_confirmation.json.');
     }
 
     public function testCancelResponseMatchesCheckoutSchema(): void
@@ -138,7 +128,7 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
         $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), $raw);
         $this->assertSame('canceled', json_decode($raw, true)['status'] ?? null, 'cancel は canceled を返す前提');
 
-        $this->assertConformsExceptKnownGaps($raw, 'A cancel response (status=canceled) MUST satisfy shopping/checkout.json.');
+        $this->assertConformsToCheckoutSchema($raw, 'A cancel response (status=canceled) MUST satisfy shopping/checkout.json.');
     }
 
     // --- 負例: バリデータが構造制約を評価していることの証明 --------------------
@@ -167,63 +157,54 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
         );
     }
 
-    // --- 既知の未充足要件 (修正 landing 後に補填を撤去して有効化する) ---------------
+    // --- 必須要件の個別トレース (schema 検証の失敗ログより違反箇所を特定しやすくする) ------
 
     /**
      * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/ucp.json#L219
      */
-    #[DoesNotPerformAssertions]
     public function testCheckoutResponseUcpDeclaresPaymentHandlers(): void
     {
-        self::markTestIncomplete(
-            'MUST: ucp.payment_handlers is REQUIRED in checkout responses (ucp.json#/$defs/response_checkout_schema). '
-            .'UcpCheckoutSessionMapper::baseResponse emits only ucp.version / ucp.status. '
-            .'Enable after the mapper advertises the handlers available for the session, and drop the shim in assertConformsExceptKnownGaps().'
-        );
+        $raw = $this->requestJson('POST', '/ucp/checkout-sessions', $this->createPayload($this->createPurchasableProductClassId()));
+        $this->assertSame(Response::HTTP_CREATED, $this->client->getResponse()->getStatusCode(), $raw);
+
+        $ucp = $this->decodeObject($raw)->ucp ?? null;
+        $this->assertInstanceOf(\stdClass::class, $ucp);
+        $this->assertObjectHasProperty('payment_handlers', $ucp, 'MUST: ucp.payment_handlers is REQUIRED in checkout responses (ucp.json#/$defs/response_checkout_schema).');
+        $this->assertInstanceOf(\stdClass::class, $ucp->payment_handlers, 'ucp.payment_handlers MUST be a JSON object keyed by reverse-domain name, even when empty.');
     }
 
     /**
      * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/shopping/types/message_error.json#L6
      * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/source/schemas/shopping/types/message_warning.json#L6
      */
-    #[DoesNotPerformAssertions]
     public function testErrorAndWarningMessagesCarryCode(): void
     {
-        self::markTestIncomplete(
-            'MUST: message_error and message_warning REQUIRE "code" (freeform codes permitted; standard codes: out_of_stock, address_undeliverable, payment_failed, ...). '
-            .'AgentCheckoutMessage has no code and UcpMessageMapper emits type / content / content_type / severity only (AcpMessageMapper already emits a code). '
-            .'Enable after UcpMessageMapper emits a code, and drop the shim in assertConformsExceptKnownGaps().'
-        );
+        // error: 住所未確定 / warning: 在庫超過.
+        $responses = [
+            'error' => $this->requestJson('POST', '/ucp/checkout-sessions', $this->createPayload($this->createPurchasableProductClassId(), withAddress: false)),
+            'warning' => $this->requestJson('POST', '/ucp/checkout-sessions', $this->createPayload($this->createPurchasableProductClassId(stock: '1'), quantity: 999)),
+        ];
+
+        foreach ($responses as $type => $raw) {
+            $messages = array_filter($this->decodeObject($raw)->messages ?? [], static fn (\stdClass $entry): bool => ($entry->type ?? null) === $type);
+            $this->assertNotEmpty($messages, sprintf('%s のメッセージを含む応答である前提: %s', $type, $raw));
+            foreach ($messages as $entry) {
+                $this->assertObjectHasProperty('code', $entry, sprintf('MUST: message_%s REQUIRES "code".', $type));
+                $this->assertIsString($entry->code);
+                $this->assertNotSame('', $entry->code);
+            }
+        }
     }
 
     // --- helpers -----------------------------------------------------------
 
     /**
-     * 既知の未充足要件を補填したうえで、配信された生 JSON 全体を checkout.json で検証する.
-     *
-     * 補填の前に「まだ未充足であること」を断言するため、修正が landing すると本メソッドは失敗する.
-     * そのときは補填を外し、対応する markTestIncomplete を実際の断言へ置き換えること.
+     * 配信された生 JSON 全体を checkout.json で検証する.
      */
-    private function assertConformsExceptKnownGaps(string $raw, string $message): void
+    private function assertConformsToCheckoutSchema(string $raw, string $message): void
     {
-        $document = $this->decodeObject($raw);
-
-        // 既知ギャップ 1: ucp.payment_handlers (testCheckoutResponseUcpDeclaresPaymentHandlers)
-        $this->assertObjectHasProperty('ucp', $document);
-        $this->assertObjectNotHasProperty('payment_handlers', $document->ucp, 'ucp.payment_handlers is now emitted: drop this shim and enable testCheckoutResponseUcpDeclaresPaymentHandlers.');
-        $document->ucp->payment_handlers = new \stdClass();
-
-        // 既知ギャップ 2: messages[].code (testErrorAndWarningMessagesCarryCode)
-        foreach ($document->messages ?? [] as $i => $entry) {
-            if (!in_array($entry->type ?? null, ['error', 'warning'], true)) {
-                continue;
-            }
-            $this->assertObjectNotHasProperty('code', $entry, sprintf('messages[%d].code is now emitted: drop this shim and enable testErrorAndWarningMessagesCarryCode.', $i));
-            $entry->code = self::PLACEHOLDER_MESSAGE_CODE;
-        }
-
-        $this->assertValidUcpJson(self::CHECKOUT_SCHEMA_REF, (string) json_encode($document), $message);
-        $this->assertTotalsSemantics($document);
+        $this->assertValidUcpJson(self::CHECKOUT_SCHEMA_REF, $raw, $message);
+        $this->assertTotalsSemantics($this->decodeObject($raw));
     }
 
     /**
@@ -258,26 +239,17 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
     }
 
     /**
-     * 負例のベースとして、既知ギャップを補填済みの (= schema に適合する) get 応答を返す.
+     * 負例のベースとして、schema に適合する get 応答を返す.
      */
     private function conformingDocument(string $sessionId): \stdClass
     {
         $this->client->request(Request::METHOD_GET, '/ucp/checkout-sessions/'.$sessionId);
-        $document = $this->decodeObject((string) $this->client->getResponse()->getContent());
-        $document->ucp->payment_handlers ??= new \stdClass();
-        foreach ($document->messages ?? [] as $entry) {
-            $entry->code ??= self::PLACEHOLDER_MESSAGE_CODE;
-        }
+        $raw = (string) $this->client->getResponse()->getContent();
 
         // 基点そのものが適合していることを先に確かめ、負例の失敗を変異の効果だけに限定する.
-        $this->assertValidUcpJson(
-            self::CHECKOUT_SCHEMA_REF,
-            (string) json_encode($document),
-            'The negative-case baseline MUST itself satisfy shopping/checkout.json.'
-        );
-        $this->assertTotalsSemantics($document);
+        $this->assertConformsToCheckoutSchema($raw, 'The negative-case baseline MUST itself satisfy shopping/checkout.json.');
 
-        return $document;
+        return $this->decodeObject($raw);
     }
 
     private function decodeObject(string $raw): \stdClass
