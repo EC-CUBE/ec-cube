@@ -225,12 +225,13 @@
         for (i; i > 0; i--) {
             var j = i - 1;
             tmp[i].forEach(function(iValue) {
-                tmp[j].forEach(function(jValue) {
-                    if (iValue[2].indexOf(jValue[2]) === 0) {
-                        jValue['children'].push(iValue);
-                        return false;
-                    }
+                // 名前の前方一致 (zz と zz2) を親子と取り違えないよう, 区切り文字まで含めて比べる
+                var parent = tmp[j].find(function(jValue) {
+                    return iValue[2].indexOf(jValue[2].replace(/\/$/, '') + '/') === 0;
                 });
+                if (parent) {
+                    parent['children'].push(iValue);
+                }
             });
             delete tmp[i];
         }
