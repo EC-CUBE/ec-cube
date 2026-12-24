@@ -39,7 +39,8 @@ final class AuthorityDenyUrlMatcher
 
         // 拒否URL単独で正規表現として成り立たない値は照合できないものとする。
         // `/a)|(b` のように外側のグループを閉じる値は、連結すると成り立ってしまい、接頭辞と ^ の制約を外れて一致するため。
-        if (false === @preg_match('/'.$pattern.'/', '')) {
+        // 先頭の空のグループは、下の照合とグループの番号を揃えるためのもの(拒否URL内の最初のグループは \2 で参照する)。
+        if (false === @preg_match('/()'.$pattern.'/', '')) {
             return null;
         }
 
