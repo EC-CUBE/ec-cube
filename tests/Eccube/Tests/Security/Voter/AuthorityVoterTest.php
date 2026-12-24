@@ -72,7 +72,7 @@ final class AuthorityVoterTest extends EccubeTestCase
     }
 
     /**
-     * D1-1 回帰: ファイル管理の表示/DL/削除ルートは file_manager の配下に置き、
+     * 回帰: ファイル管理の表示/DL/削除ルートは file_manager の配下に置き、
      * deny_url(/content/file_manager) の前方一致で一括拒否できるようにする。
      */
     public function testFileManagementRoutesAreUnderFileManagerPrefix(): void
@@ -98,7 +98,7 @@ final class AuthorityVoterTest extends EccubeTestCase
         yield [['/content'], '/admin', VoterInterface::ACCESS_GRANTED];
         yield [['/content'], '/admin/product', VoterInterface::ACCESS_GRANTED];
 
-        // D1-1: ファイル管理を deny すると、配下の表示/DL/削除も拒否される
+        // ファイル管理を deny すると、配下の表示/DL/削除も拒否される
         yield [['/content/file_manager'], '/admin/content/file_manager/view', VoterInterface::ACCESS_DENIED];
         yield [['/content/file_manager'], '/admin/content/file_manager/download', VoterInterface::ACCESS_DENIED];
         yield [['/content/file_manager'], '/admin/content/file_manager/delete', VoterInterface::ACCESS_DENIED];
