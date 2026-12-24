@@ -773,6 +773,37 @@ EOD;
     }
 
     /**
+     * 依存元の require に書かれたパッケージ名は, ec-cube/plugin-installer の uninstall フックと同じく
+     * 大文字小文字を区別せずに照合する. 事前のアンインストールで依存を見落とすと, フックに拒否される前に
+     * 登録とテーブルを削除してしまうため.
+     */
+    public function testFindDependentPluginIgnoresCaseOfRequireKey(): void
+    {
+        $pluginRealDir = static::getContainer()->getParameter('plugin_realdir');
+        $code = 'dummyDependency'.mt_rand();
+        $dependentCode = 'dummyDependent'.mt_rand();
+
+        mkdir($pluginRealDir.'/'.$dependentCode);
+        file_put_contents($pluginRealDir.'/'.$dependentCode.'/composer.json', json_encode([
+            'name' => 'ec-cube/'.strtolower($dependentCode),
+            'require' => ['EC-CUBE/'.strtoupper($code) => '*'],
+        ]));
+
+        foreach ([$code => false, $dependentCode => true] as $c => $enabled) {
+            $Plugin = new Plugin();
+            $Plugin->setCode($c)
+                ->setName($c)
+                ->setVersion('1.0.0')
+                ->setSource('0')
+                ->setEnabled($enabled);
+            $this->entityManager->persist($Plugin);
+        }
+        $this->entityManager->flush();
+
+        $this->assertSame([$dependentCode], $this->service->findDependentPlugin($code, true));
+    }
+
+    /**
      * @param $config
      */
     private function createComposerJsonFile($config): array
