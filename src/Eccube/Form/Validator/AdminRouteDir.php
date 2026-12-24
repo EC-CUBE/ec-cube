@@ -21,6 +21,7 @@ use Symfony\Component\Validator\Constraint;
  * - 認証を掛けないファイアウォール (security.yaml の dev: _profiler / _wdt / css / images / js) に一致する名前.
  *   一致すると, プロファイラ等の URL を管理画面が奪う.
  *   また, 独自に変更した security.yaml で dev が admin より前にあると, 管理画面に認証が掛からない
+ *   すでにこの名前で運用しているサイトでは, 管理画面に認証が掛かっていれば, 現在の名前のままの保存は拒否しない
  * - フロントのルートに含まれる名前. admin ファイアウォールがフロントの URL を奪う
  */
 #[\Attribute]

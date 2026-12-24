@@ -15,6 +15,7 @@ declare(strict_types=1);
 
 namespace Eccube\Tests\Web\Admin;
 
+use Eccube\Form\Validator\AdminRouteDir;
 use Eccube\Tests\Web\AbstractWebTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Routing\Router;
@@ -112,6 +113,25 @@ final class AdminRouteFirewallTest extends AbstractWebTestCase
         yield 'css' => ['/css/style.css'];
         yield 'images' => ['/images/logo.png'];
         yield 'js' => ['/js/app.js'];
+    }
+
+    /**
+     * すでに dev ファイアウォールと同じ名前で運用しているサイトでは, 現在の名前のまま保存でき, 同種のほかの名前へは変更できないこと.
+     *
+     * 現在の名前も拒否すると, URL を変えない限りセキュリティ管理を保存できなくなる.
+     */
+    public function testAcceptsOnlyCurrentAdminRouteAmongDevPaths(): void
+    {
+        $this->bootWithAdminRoute('images');
+        $validator = static::getContainer()->get('validator');
+
+        $this->assertCount(0, $validator->validate('images', new AdminRouteDir()));
+
+        foreach (['_profiler', '_wdt', 'css', 'js'] as $name) {
+            $violations = $validator->validate($name, new AdminRouteDir());
+            $this->assertCount(1, $violations, $name);
+            $this->assertSame('form_error.admin_route_dir_unsecured', $violations[0]->getMessageTemplate());
+        }
     }
 
     /**
