@@ -17,6 +17,55 @@ async function ensureAdminLoggedIn(page: import('@playwright/test').Page) {
   }
 }
 
+/**
+ * Helper: 基本設定画面を開く（セッション切れなら再ログインする）.
+ */
+async function openShopSetting(page: import('@playwright/test').Page) {
+  await page.goto(`/${adminRoute}/setting/shop`);
+  await page.waitForLoadState('load');
+  await ensureAdminLoggedIn(page);
+  if (!page.url().includes('/setting/shop')) {
+    await page.goto(`/${adminRoute}/setting/shop`);
+    await page.waitForLoadState('load');
+  }
+  await expect(page.locator('.c-pageTitle')).toContainText('基本設定');
+}
+
+/**
+ * Helper: 営業時間の行をすべて削除して保存する（後続テストへ状態を残さない）.
+ */
+async function clearOpeningHours(page: import('@playwright/test').Page) {
+  await openShopSetting(page);
+  const deleteButtons = page.locator('#opening-hours-group .delete-opening-hour');
+  while (await deleteButtons.count() > 0) {
+    await deleteButtons.first().click();
+  }
+  await page.locator('button.ladda-button[type="submit"]').click();
+  await page.waitForLoadState('load');
+  await expect(page.locator('.alert-success')).toContainText('保存しました', { timeout: 30_000 });
+}
+
+/**
+ * Helper: フロントの JSON-LD から、ContactPoint の hoursAvailable に載った OpeningHoursSpecification を集める.
+ */
+async function collectOpeningHoursSpecs(page: import('@playwright/test').Page): Promise<Record<string, unknown>[]> {
+  const scripts = await page.locator('script[type="application/ld+json"]').allTextContents();
+  const specs: Record<string, unknown>[] = [];
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+    } else if (node !== null && typeof node === 'object') {
+      const obj = node as Record<string, unknown>;
+      if (obj['@type'] === 'ContactPoint' && Array.isArray(obj['hoursAvailable'])) {
+        specs.push(...(obj['hoursAvailable'] as Record<string, unknown>[]));
+      }
+      Object.values(obj).forEach(walk);
+    }
+  };
+  scripts.forEach((text) => walk(JSON.parse(text)));
+  return specs;
+}
+
 test.describe('Admin Basic Info (EA07)', () => {
   test.describe.configure({ mode: 'serial' });
 
@@ -284,6 +333,93 @@ test.describe('Admin Basic Info (EA07)', () => {
     await page.waitForLoadState('load');
     const afterDeleteCount = await page.locator('.c-contentsArea__primaryCol li.sortable-item').count();
     expect(afterDeleteCount).toBe(beforeCount);
+  });
+
+  test('basicinfo_配送方法 お届け時間の並び替えと表示順 - EA0707-UC03-T01', async ({ page }) => {
+    const deliveryName = 'test_delivery_time_' + Date.now();
+    const rows = page.locator('#delivery-time-group .sortable-item');
+    const labels = async () => rows.locator('.display-label').allTextContents();
+    const sortNos = async () => (await rows.locator('.sort-no').evaluateAll(
+      (els) => els.map((el) => (el as HTMLInputElement).value),
+    ));
+
+    const moveUp = async (index: number) => {
+      await page.evaluate(() => document.querySelectorAll('.tooltip').forEach((el) => el.remove()));
+      await rows.nth(index).locator('a.action-up').click();
+    };
+
+    try {
+      // --- 配送方法を新規登録し、お届け時間を 2 件追加する ---
+      await page.goto(`/${adminRoute}/setting/shop/delivery/new`);
+      await page.waitForLoadState('load');
+      await page.locator('#delivery_name').fill(deliveryName);
+      await page.locator('#delivery_service_name').fill('名称');
+      await page.locator('#delivery_payments_1').check();
+      await page.locator('#delivery_free_all').fill('100');
+      await page.locator('#set_fee_all').click();
+
+      await page.locator('#add-delivery-time-value').fill('午前');
+      await page.locator('#add-delivery-time-button').click();
+      await page.locator('#add-delivery-time-value').fill('午後');
+      await page.locator('#add-delivery-time-button').click();
+      await expect(rows).toHaveCount(2);
+      expect(await labels()).toEqual(['午前', '午後']);
+      expect(await sortNos()).toEqual(['1', '2']);
+
+      // 2 件目を ↑ で上げると表示順が振り直される
+      await moveUp(1);
+      expect(await labels()).toEqual(['午後', '午前']);
+      expect(await sortNos()).toEqual(['1', '2']);
+
+      await page.getByRole('button', { name: '登録' }).click();
+      await page.waitForLoadState('load');
+      await expect(page.locator('.c-container div.c-contentsArea > div.alert-success')).toContainText('保存しました');
+
+      // --- 保存した表示順で再表示される (サーバが表示順の昇順で返す) ---
+      await expect(page).toHaveURL(/delivery\/\d+\/edit/);
+      await page.reload();
+      await page.waitForLoadState('load');
+      await expect(rows).toHaveCount(2);
+      expect(await labels()).toEqual(['午後', '午前']);
+      expect(await sortNos()).toEqual(['1', '2']);
+
+      // --- 入力エラーで再描画されると、JS が表示順の昇順に並べ直す ---
+      // 保存済みの行は入力エラー時にフォームの添字順 (保存時の順) のまま描画され、
+      // hidden の表示順だけが送信値になる。並べ直しは画面側の初期ソートだけが担う。
+      await moveUp(1);
+      expect(await labels()).toEqual(['午前', '午後']);
+      await page.locator('#delivery_name').fill('');
+      // required 属性のブラウザ側検証を外し、サーバ側の検証エラーで再描画させる
+      await page.locator('#delivery_name').evaluate((el) => { (el as HTMLInputElement).form!.noValidate = true; });
+      const [response] = await Promise.all([
+        page.waitForResponse((r) => r.request().method() === 'POST' && /delivery\/\d+\/edit/.test(r.url())),
+        page.getByRole('button', { name: '登録' }).click(),
+      ]);
+      await page.waitForLoadState('load');
+      await expect(page.locator('#delivery_name')).toHaveClass(/is-invalid/);
+      // サーバの描画は保存時の順 (午後, 午前) のまま
+      const html = await response.text();
+      const position = (label: string) => html.indexOf(`<a class="display-label">${label}</a>`);
+      expect(position('午後')).toBeGreaterThan(-1);
+      expect(position('午後')).toBeLessThan(position('午前'));
+      // 画面では JS が表示順の昇順 (午前, 午後) に並べ直している
+      await expect(rows).toHaveCount(2);
+      expect(await labels()).toEqual(['午前', '午後']);
+      expect(await sortNos()).toEqual(['1', '2']);
+    } finally {
+      // --- 後片付け (途中で失敗しても一覧先頭に残さない。後続テストは一覧の先頭行を固定で見る) ---
+      await page.goto(`/${adminRoute}/setting/shop/delivery`);
+      await page.waitForLoadState('load');
+      const row = page.locator(`div.c-primaryCol ul li:has-text("${deliveryName}")`);
+      if (await row.count() > 0) {
+        await row.locator('a[data-bs-target="#DeleteModal"]').click();
+        await page.locator('#DeleteModal').waitFor({ state: 'visible' });
+        await page.waitForTimeout(500);
+        await page.locator('#DeleteModal > div > div > div.modal-footer > a').click();
+        await page.waitForLoadState('load');
+        await expect(page.locator('.c-container div.c-contentsArea > div.alert-success')).toContainText('削除しました');
+      }
+    }
   });
 
   test('basicinfo_配送方法一覧順序変更 - EA0706-UC02-T01', async ({ page }) => {
@@ -1412,6 +1548,274 @@ test.describe('Admin Basic Info (EA07)', () => {
       await page.locator('button.ladda-button[type="submit"]').click();
       await page.waitForLoadState('load');
       await expect(page.locator('.alert-success')).toContainText('保存しました', { timeout: 30_000 });
+    }
+  });
+
+  test('basicinfo_構造化データ_営業時間とSNS等URL - EA0701-UC01-T19', async ({ page }) => {
+    test.setTimeout(120_000);
+
+    const sameAsUrl = 'https://example.com/official-sns';
+
+    // 検証が失敗してもクリーンアップを必ず実行する。BaseInfo と営業時間は
+    // 後続テストへ引き継がれるため、残すと結果が実行順序に依存する。
+    try {
+      // --- 入力（構造化データのスカラー項目 + 営業時間1行） ---
+      await page.goto(`/${adminRoute}/setting/shop`);
+      await page.waitForLoadState('load');
+      await ensureAdminLoggedIn(page);
+      if (!page.url().includes('/setting/shop')) {
+        await page.goto(`/${adminRoute}/setting/shop`);
+        await page.waitForLoadState('load');
+      }
+      await expect(page.locator('.c-pageTitle')).toContainText('基本設定');
+
+      // --- クリーンな基準状態にする（過去実行の残存行・値を消して保存） ---
+      const resetDeletes = page.locator('#opening-hours-group .delete-opening-hour');
+      while (await resetDeletes.count() > 0) {
+        await resetDeletes.first().click();
+      }
+      await page.locator('#shop_master_same_as').fill('');
+      await page.locator('#shop_master_founding_date').fill('');
+      await page.locator('#shop_master_number_of_employees').fill('');
+      await page.locator('#shop_master_copyright_year').fill('');
+      await page.locator('#shop_master_site_image').fill('');
+      await page.locator('button.ladda-button[type="submit"]').click();
+      await page.waitForLoadState('load');
+      await expect(page.locator('.alert-success')).toContainText('保存しました', { timeout: 30_000 });
+
+      // --- 入力（構造化データのスカラー項目 + 営業時間1行） ---
+      await page.goto(`/${adminRoute}/setting/shop`);
+      await page.waitForLoadState('load');
+      await expect(page.locator('#opening-hours-group .opening-hours-item')).toHaveCount(0);
+
+      await page.locator('#shop_master_same_as').fill(sameAsUrl);
+      await page.locator('#shop_master_founding_date').fill('2000-04-01');
+      await page.locator('#shop_master_number_of_employees').fill('42');
+      await page.locator('#shop_master_copyright_year').fill('2020');
+      await page.locator('#shop_master_site_image').fill('https://example.com/site.png');
+
+      // 営業時間の行を追加（月曜 09:00-18:00）
+      await page.locator('#add-opening-hour-button').click();
+      await expect(page.locator('#opening-hours-group .opening-hours-item')).toHaveCount(1);
+      await page.locator('#shop_master_OpeningHours_0_day_of_week_0').check(); // Monday
+      await page.locator('#shop_master_OpeningHours_0_opens').fill('09:00');
+      await page.locator('#shop_master_OpeningHours_0_closes').fill('18:00');
+
+      await page.locator('button.ladda-button[type="submit"]').click();
+      await page.waitForLoadState('load');
+      await expect(page.locator('.alert-success')).toContainText('保存しました', { timeout: 30_000 });
+
+      // --- 保存往復の検証（DB反映→再表示） ---
+      await page.goto(`/${adminRoute}/setting/shop`);
+      await page.waitForLoadState('load');
+      await expect(page.locator('#shop_master_same_as')).toHaveValue(sameAsUrl);
+      await expect(page.locator('#shop_master_number_of_employees')).toHaveValue('42');
+      await expect(page.locator('#shop_master_copyright_year')).toHaveValue('2020');
+      await expect(page.locator('#opening-hours-group .opening-hours-item')).toHaveCount(1);
+      await expect(page.locator('#shop_master_OpeningHours_0_day_of_week_0')).toBeChecked();
+
+      // --- フロントの JSON-LD 反映を検証 ---
+      await page.goto('/');
+      await page.waitForLoadState('load');
+      const content = await page.content();
+      // 営業時間は Organization 直下（openingHoursSpecification は Place のプロパティ）ではなく contactPoint.hoursAvailable に載る
+      expect(content).not.toContain('"openingHoursSpecification"');
+      expect(await collectOpeningHoursSpecs(page)).toContainEqual({
+        '@type': 'OpeningHoursSpecification',
+        dayOfWeek: ['Monday'],
+        opens: '09:00',
+        closes: '18:00',
+      });
+      expect(content).toContain('"sameAs"');
+      expect(content).toContain(sameAsUrl);
+
+      // --- 重複バリデーション：同一曜日で重なる行を追加すると保存が弾かれ、行にエラーが出る ---
+      await page.goto(`/${adminRoute}/setting/shop`);
+      await page.waitForLoadState('load');
+      await page.locator('#add-opening-hour-button').click();
+      await expect(page.locator('#opening-hours-group .opening-hours-item')).toHaveCount(2);
+      await page.locator('#shop_master_OpeningHours_1_day_of_week_0').check(); // Monday（既存行と重複）
+      await page.locator('#shop_master_OpeningHours_1_opens').fill('12:00');
+      await page.locator('#shop_master_OpeningHours_1_closes').fill('20:00');
+      await page.locator('button.ladda-button[type="submit"]').click();
+      await page.waitForLoadState('load');
+      await expect(page.locator('.alert-success')).toHaveCount(0);
+      await expect(page.locator('#opening-hours-group')).toContainText('営業時間が重複しています');
+
+    } finally {
+      // --- クリーンアップ：営業時間の行とスカラー項目を消して保存 ---
+      await page.goto(`/${adminRoute}/setting/shop`);
+      await page.waitForLoadState('load');
+      const deleteButtons = page.locator('#opening-hours-group .delete-opening-hour');
+      while (await deleteButtons.count() > 0) {
+        await deleteButtons.first().click();
+      }
+      await page.locator('#shop_master_same_as').fill('');
+      await page.locator('#shop_master_founding_date').fill('');
+      await page.locator('#shop_master_number_of_employees').fill('');
+      await page.locator('#shop_master_copyright_year').fill('');
+      await page.locator('#shop_master_site_image').fill('');
+      await page.locator('button.ladda-button[type="submit"]').click();
+      await page.waitForLoadState('load');
+      await expect(page.locator('.alert-success')).toContainText('保存しました', { timeout: 30_000 });
+    }
+  });
+
+  test('basicinfo_構造化データ_営業時間_日をまたぐ営業 - EA0701-UC01-T20', async ({ page }) => {
+    test.setTimeout(120_000);
+
+    try {
+      await clearOpeningHours(page);
+
+      // --- 開店と閉店が同じ時刻はエラー ---
+      await openShopSetting(page);
+      await page.locator('#add-opening-hour-button').click();
+      await page.locator('#shop_master_OpeningHours_0_day_of_week_4').check(); // Friday
+      await page.locator('#shop_master_OpeningHours_0_opens').fill('00:00');
+      await page.locator('#shop_master_OpeningHours_0_closes').fill('00:00');
+      await page.locator('button.ladda-button[type="submit"]').click();
+      await page.waitForLoadState('load');
+      // エラーの文言で送信後のページを待ってから、成功メッセージが無いことを確かめる
+      await expect(page.locator('#opening-hours-group')).toContainText('開店と閉店に同じ時刻は指定できません');
+      await expect(page.locator('.alert-success')).toHaveCount(0);
+
+      // --- 閉店が開店より前（金曜 18:00〜翌 03:00）は保存できる ---
+      await page.locator('#shop_master_OpeningHours_0_opens').fill('18:00');
+      await page.locator('#shop_master_OpeningHours_0_closes').fill('03:00');
+      await page.locator('button.ladda-button[type="submit"]').click();
+      await page.waitForLoadState('load');
+      await expect(page.locator('.alert-success')).toContainText('保存しました', { timeout: 30_000 });
+
+      // --- 日をまたいだ後半（土曜 00:00〜03:00）と重なる土曜の行は重複エラー ---
+      await openShopSetting(page);
+      await page.locator('#add-opening-hour-button').click();
+      await page.locator('#shop_master_OpeningHours_1_day_of_week_5').check(); // Saturday
+      await page.locator('#shop_master_OpeningHours_1_opens').fill('02:00');
+      await page.locator('#shop_master_OpeningHours_1_closes').fill('10:00');
+      await page.locator('button.ladda-button[type="submit"]').click();
+      await page.waitForLoadState('load');
+      // エラーの文言で送信後のページを待ってから、成功メッセージが無いことを確かめる
+      await expect(page.locator('#opening-hours-group')).toContainText('営業時間が重複しています');
+      await expect(page.locator('.alert-success')).toHaveCount(0);
+
+      // --- JSON-LD には入力どおり（opens 18:00 / closes 03:00）に出力される ---
+      await page.goto('/');
+      await page.waitForLoadState('load');
+      const specs = await collectOpeningHoursSpecs(page);
+      expect(specs).toContainEqual({
+        '@type': 'OpeningHoursSpecification',
+        dayOfWeek: ['Friday'],
+        opens: '18:00',
+        closes: '03:00',
+      });
+    } finally {
+      await clearOpeningHours(page);
+    }
+  });
+
+  test('basicinfo_構造化データ_営業時間_エラー再表示後の行追加 - EA0701-UC01-T21', async ({ page }) => {
+    test.setTimeout(120_000);
+
+    try {
+      await clearOpeningHours(page);
+
+      // --- 3 行入力し、中間の行を削除したうえで、残りの 2 行を重複させてエラーにする ---
+      await openShopSetting(page);
+      for (let i = 0; i < 3; i++) {
+        await page.locator('#add-opening-hour-button').click();
+      }
+      await page.locator('#shop_master_OpeningHours_0_day_of_week_0').check(); // Monday
+      await page.locator('#shop_master_OpeningHours_0_opens').fill('09:00');
+      await page.locator('#shop_master_OpeningHours_0_closes').fill('12:00');
+      await page.locator('#shop_master_OpeningHours_1_day_of_week_1').check(); // Tuesday
+      await page.locator('#shop_master_OpeningHours_1_opens').fill('09:00');
+      await page.locator('#shop_master_OpeningHours_1_closes').fill('12:00');
+      await page.locator('#shop_master_OpeningHours_2_day_of_week_0').check(); // Monday（1 行目と重複）
+      await page.locator('#shop_master_OpeningHours_2_opens').fill('10:00');
+      await page.locator('#shop_master_OpeningHours_2_closes').fill('13:00');
+      await page.locator('#opening-hours-group .opening-hours-item').nth(1).locator('.delete-opening-hour').click();
+      await page.locator('button.ladda-button[type="submit"]').click();
+      await page.waitForLoadState('load');
+      // エラーの文言で送信後のページを待ってから、成功メッセージが無いことを確かめる
+      await expect(page.locator('#opening-hours-group')).toContainText('営業時間が重複しています');
+      await expect(page.locator('.alert-success')).toHaveCount(0);
+      await expect(page.locator('#opening-hours-group .opening-hours-item')).toHaveCount(2);
+
+      // --- 再表示後の行の番号は 0 から詰め直され（0, 2 → 0, 1）、重複のエラーは 2 行目に付く ---
+      await expect(page.locator('#shop_master_OpeningHours_1_opens')).toHaveValue('10:00');
+      await expect(page.locator('#opening-hours-group .opening-hours-item').nth(1)).toContainText('営業時間が重複しています');
+      await expect(page.locator('#opening-hours-group .opening-hours-item').nth(0)).not.toContainText('営業時間が重複しています');
+
+      // --- 再表示後に行を追加すると、既存の番号（0, 1）と衝突しない番号が振られる ---
+      await page.locator('#shop_master_OpeningHours_1_day_of_week_0').uncheck();
+      await page.locator('#shop_master_OpeningHours_1_day_of_week_2').check(); // Wednesday
+      await page.locator('#add-opening-hour-button').click();
+      await expect(page.locator('#opening-hours-group .opening-hours-item')).toHaveCount(3);
+      await expect(page.locator('#shop_master_OpeningHours_2_opens')).toHaveCount(1);
+      await page.locator('#shop_master_OpeningHours_2_day_of_week_5').check(); // Saturday
+      await page.locator('#shop_master_OpeningHours_2_opens').fill('14:00');
+      await page.locator('#shop_master_OpeningHours_2_closes').fill('17:00');
+      await page.locator('button.ladda-button[type="submit"]').click();
+      await page.waitForLoadState('load');
+      await expect(page.locator('.alert-success')).toContainText('保存しました', { timeout: 30_000 });
+
+      // --- 3 行が合体せずに、画面の順で保存されている ---
+      await openShopSetting(page);
+      await expect(page.locator('#opening-hours-group .opening-hours-item')).toHaveCount(3);
+      await expect(page.locator('#shop_master_OpeningHours_0_day_of_week_0')).toBeChecked(); // Monday
+      await expect(page.locator('#shop_master_OpeningHours_0_closes')).toHaveValue('12:00');
+      await expect(page.locator('#shop_master_OpeningHours_1_day_of_week_2')).toBeChecked(); // Wednesday
+      await expect(page.locator('#shop_master_OpeningHours_1_closes')).toHaveValue('13:00');
+      await expect(page.locator('#shop_master_OpeningHours_2_day_of_week_5')).toBeChecked(); // Saturday
+      await expect(page.locator('#shop_master_OpeningHours_2_closes')).toHaveValue('17:00');
+    } finally {
+      await clearOpeningHours(page);
+    }
+  });
+
+  test('basicinfo_構造化データ_営業時間_中間行の削除後の入力エラー - EA0701-UC01-T22', async ({ page }) => {
+    test.setTimeout(120_000);
+
+    try {
+      await clearOpeningHours(page);
+
+      // --- 3 行追加して中間の行を削除し（送信キーは 0, 2）、残りの 2 行目の閉店時刻を空のまま保存する ---
+      await openShopSetting(page);
+      for (let i = 0; i < 3; i++) {
+        await page.locator('#add-opening-hour-button').click();
+      }
+      await page.locator('#shop_master_OpeningHours_0_day_of_week_0').check(); // Monday
+      await page.locator('#shop_master_OpeningHours_0_opens').fill('09:00');
+      await page.locator('#shop_master_OpeningHours_0_closes').fill('18:00');
+      await page.locator('#shop_master_OpeningHours_1_day_of_week_1').check(); // Tuesday
+      await page.locator('#shop_master_OpeningHours_1_opens').fill('09:00');
+      await page.locator('#shop_master_OpeningHours_1_closes').fill('18:00');
+      await page.locator('#shop_master_OpeningHours_2_day_of_week_2').check(); // Wednesday
+      await page.locator('#shop_master_OpeningHours_2_opens').fill('10:00');
+      await page.locator('#opening-hours-group .opening-hours-item').nth(1).locator('.delete-opening-hour').click();
+      await expect(page.locator('#opening-hours-group .opening-hours-item')).toHaveCount(2);
+      await page.locator('button.ladda-button[type="submit"]').click();
+      await page.waitForLoadState('load');
+
+      // --- 閉店時刻の必須エラーが、空のまま送った 2 行目に表示される ---
+      const rows = page.locator('#opening-hours-group .opening-hours-item');
+      await expect(rows.nth(1)).toContainText('閉店時刻を入力してください');
+      await expect(rows.nth(0)).not.toContainText('閉店時刻を入力してください');
+      await expect(page.locator('.alert-success')).toHaveCount(0);
+
+      // --- 閉店時刻を入力すれば保存でき、画面の順で 2 行が残る ---
+      await rows.nth(1).locator('input[id$="_closes"]').fill('19:00');
+      await page.locator('button.ladda-button[type="submit"]').click();
+      await page.waitForLoadState('load');
+      await expect(page.locator('.alert-success')).toContainText('保存しました', { timeout: 30_000 });
+
+      await openShopSetting(page);
+      await expect(page.locator('#opening-hours-group .opening-hours-item')).toHaveCount(2);
+      await expect(page.locator('#shop_master_OpeningHours_0_day_of_week_0')).toBeChecked(); // Monday
+      await expect(page.locator('#shop_master_OpeningHours_1_day_of_week_2')).toBeChecked(); // Wednesday
+      await expect(page.locator('#shop_master_OpeningHours_1_closes')).toHaveValue('19:00');
+    } finally {
+      await clearOpeningHours(page);
     }
   });
 });
