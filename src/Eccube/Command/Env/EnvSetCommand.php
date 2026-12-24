@@ -248,7 +248,7 @@ final class EnvSetCommand extends Command
             return [];
         }
 
-        $violations = $this->validator->validate($values['ECCUBE_ADMIN_ROUTE'], [
+        $violations = $this->validator->validate(self::unquote($values['ECCUBE_ADMIN_ROUTE']), [
             new Assert\NotBlank(),
             new Assert\Length(max: $this->eccubeConfig['eccube_stext_len']),
             new Assert\Regex(pattern: '/\A\w+\z/'),
@@ -261,6 +261,17 @@ final class EnvSetCommand extends Command
         }
 
         return $errors;
+    }
+
+    /**
+     * 値の全体を囲む引用符を外す.
+     *
+     * 引用符は .env の構文で, 読み込んだ値には含まれない. Dotenv で解釈すると
+     * 値に含まれる $(...) を実行してしまうため, 引用符だけを外す.
+     */
+    private static function unquote(string $value): string
+    {
+        return preg_match('/\A([\'"])(.*)\1\z/s', $value, $matches) ? $matches[2] : $value;
     }
 
     /**

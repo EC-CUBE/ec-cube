@@ -21,6 +21,7 @@ use Eccube\Tests\EccubeTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\Dotenv\Dotenv;
 use Symfony\Component\Filesystem\Filesystem;
 
 /**
@@ -75,6 +76,13 @@ final class EnvSetCommandAdminRouteTest extends EccubeTestCase
         yield ['admin/route'];
         yield [''];
         yield [str_repeat('a', 256)];
+        // .env の引用符を外した値で判定する
+        yield ["'images'"];
+        yield ['"images"'];
+        yield ["''"];
+        // 引用符が対になっていない
+        yield ["'management"];
+        yield ["'management\""];
     }
 
     public function testRejectsWholeAssignmentsWhenAdminRouteIsInvalid(): void
@@ -85,12 +93,23 @@ final class EnvSetCommandAdminRouteTest extends EccubeTestCase
         $this->assertSame(self::ENV, file_get_contents($this->projectDir.'/.env'), '他のキーも書き込まないこと');
     }
 
-    public function testAcceptsValidAdminRoute(): void
+    #[DataProvider(methodName: 'validParams')]
+    public function testAcceptsValidAdminRoute(string $value): void
     {
-        $tester = $this->set(['assignments' => ['ECCUBE_ADMIN_ROUTE=management'], '--no-cache-clear' => true]);
+        $tester = $this->set(['assignments' => ['ECCUBE_ADMIN_ROUTE='.$value], '--no-cache-clear' => true]);
 
         $this->assertSame(Command::SUCCESS, $tester->getStatusCode(), $tester->getDisplay());
-        $this->assertStringContainsString("ECCUBE_ADMIN_ROUTE=management\n", (string) file_get_contents($this->projectDir.'/.env'));
+
+        $env = (string) file_get_contents($this->projectDir.'/.env');
+        $this->assertStringContainsString('ECCUBE_ADMIN_ROUTE='.$value."\n", $env, '渡された表記のまま書き込むこと');
+        $this->assertSame('management', (new Dotenv())->parse($env)['ECCUBE_ADMIN_ROUTE']);
+    }
+
+    public static function validParams(): \Iterator
+    {
+        yield ['management'];
+        yield ["'management'"];
+        yield ['"management"'];
     }
 
     /**
