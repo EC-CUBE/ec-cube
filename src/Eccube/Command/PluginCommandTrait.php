@@ -16,7 +16,9 @@ namespace Eccube\Command;
 use Eccube\Common\EccubeConfig;
 use Eccube\Repository\PluginRepository;
 use Eccube\Service\PluginService;
+use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\Console\Style\SymfonyStyle;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Process\Exception\ExceptionInterface as ProcessExceptionInterface;
 use Symfony\Component\Process\Process;
 use Symfony\Contracts\Service\Attribute\Required;
@@ -36,6 +38,8 @@ trait PluginCommandTrait
 
     protected EccubeConfig $eccubeConfig;
 
+    protected ?EventDispatcherInterface $eventDispatcher = null;
+
     #[Required]
     public function setPluginService(PluginService $pluginService): void
     {
@@ -54,6 +58,12 @@ trait PluginCommandTrait
         $this->eccubeConfig = $eccubeConfig;
     }
 
+    #[Required]
+    public function setEventDispatcher(EventDispatcherInterface $eventDispatcher): void
+    {
+        $this->eventDispatcher = $eventDispatcher;
+    }
+
     /**
      * キャッシュを削除する.
      *
@@ -64,6 +74,11 @@ trait PluginCommandTrait
      * 遅延読み込みする際に require が失敗し, プラグインの操作自体は完了しているのに
      * コマンドが異常終了する.
      *
+     * --no-debug を付けるのは, Web サーバーが使うコンテナ (debug=false) を確実に削除するため.
+     * debug=false のコンテナは dtb_plugin が変わっても作り直されず, 残ると有効化・無効化が画面へ
+     * 反映されない. debug=true の cache:clear は, 自身の起動時にコンテナを作り直した場合に
+     * 「作成直後」と判定し, build ディレクトリを削除せずに成功を返すことがある.
+     *
      * 権限を分離した構成では, Web サーバーが build ディレクトリを書けないため
      * eccube:cache:build を別途実行する必要がある.
      *
@@ -73,7 +88,11 @@ trait PluginCommandTrait
      */
     protected function clearCache(SymfonyStyle $io): bool
     {
-        $command = ['bin/console', 'cache:clear', '--no-warmup'];
+        // 子プロセスはこのプロセスのコンテナのディレクトリも削除する. 終了時のリスナーは
+        // 遅延読み込みされるため, 削除される前に読み込んでおく (Symfony の cache:clear と同じ対処).
+        $this->eventDispatcher?->getListeners(ConsoleEvents::TERMINATE);
+
+        $command = ['bin/console', 'cache:clear', '--no-warmup', '--no-debug'];
         try {
             $io->text(sprintf('<info>Run %s</info>...', implode(' ', $command)));
             // cwd を明示しない場合, プロジェクトルート以外から実行すると bin/console を解決できない
