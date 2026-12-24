@@ -185,7 +185,7 @@ class ShopMasterType extends AbstractType
                 'required' => false,
                 'constraints' => [
                     new Assert\Length(max: $this->eccubeConfig['eccube_stext_len']),
-                    new Assert\Url(),
+                    new Assert\Url(requireTld: true),
                 ],
             ])
             // opening_hours_rendered は営業時間の欄が描画されたことを示すセンチネル。
@@ -348,7 +348,7 @@ class ShopMasterType extends AbstractType
             if ($url === '') {
                 continue;
             }
-            if ($validator->validate($url, new Assert\Url())->count() > 0) {
+            if ($validator->validate($url, new Assert\Url(requireTld: true))->count() > 0) {
                 $context->buildViolation('admin.setting.shop.same_as.error.invalid_url')
                     ->addViolation();
 

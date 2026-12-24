@@ -539,6 +539,15 @@ final class ShopMasterTypeTest extends AbstractTypeTestCase
         $this->assertFalse($this->form->isValid());
     }
 
+    public function testInValidSameAsWithoutTld(): void
+    {
+        // 公開用の URL なので、トップレベルドメインの無いホストは受け付けない
+        $this->formData['same_as'] = "https://example.com/a\nhttps://localhost/b";
+        $this->form->submit($this->formData);
+        $this->assertFalse($this->form->isValid());
+        $this->assertCount(1, $this->form->get('same_as')->getErrors());
+    }
+
     public function testInValidSameAsMaxLength(): void
     {
         // 形式は有効なURLだが最大長を超えるケース（長さ制約のみを検証）
@@ -629,6 +638,15 @@ final class ShopMasterTypeTest extends AbstractTypeTestCase
         $this->formData['site_image'] = 'not-a-url';
         $this->form->submit($this->formData);
         $this->assertFalse($this->form->isValid());
+    }
+
+    public function testInValidSiteImageWithoutTld(): void
+    {
+        // 公開用の URL なので、トップレベルドメインの無いホストは受け付けない
+        $this->formData['site_image'] = 'https://localhost/site.png';
+        $this->form->submit($this->formData);
+        $this->assertFalse($this->form->isValid());
+        $this->assertCount(1, $this->form->get('site_image')->getErrors());
     }
 
     public function testInValidSiteImageMaxLength(): void
