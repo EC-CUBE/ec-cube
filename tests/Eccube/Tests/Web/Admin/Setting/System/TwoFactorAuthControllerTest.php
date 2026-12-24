@@ -132,7 +132,7 @@ final class TwoFactorAuthControllerTest extends AbstractAdminWebTestCase
         // setUp() でログインしたセッションを捨て、未ログインの状態から始める
         $this->client->getCookieJar()->clear();
 
-        $targetPath = $this->generateUrl('admin_order', [], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $targetPath = $this->generateUrl('admin_order', ['foo' => 'bar'], UrlGeneratorInterface::ABSOLUTE_PATH);
         $this->client->request(Request::METHOD_GET, $targetPath);
         $this->assertStringEndsWith(
             $this->generateUrl('admin_login', [], UrlGeneratorInterface::ABSOLUTE_PATH),
@@ -145,14 +145,14 @@ final class TwoFactorAuthControllerTest extends AbstractAdminWebTestCase
             'password' => 'password',
             '_csrf_token' => 'dummy',
         ]);
-        $this->assertSame($targetPath, $this->client->getResponse()->headers->get('Location'), 'ログイン後は元の URL へ戻る');
+        $this->assertSame($targetPath, $this->client->getResponse()->headers->get('Location'), 'ログイン後はクエリ文字列を含めて元の URL へ戻る');
 
         $this->client->request(Request::METHOD_GET, $targetPath);
         $this->assertTrue($this->client->getResponse()->isRedirect($this->generateUrl('admin_two_factor_auth')));
 
         $this->submitAuthCode($Member);
 
-        $this->assertSame($targetPath, $this->client->getResponse()->headers->get('Location'), '2FA認証の後も元の URL へ戻る');
+        $this->assertSame($targetPath, $this->client->getResponse()->headers->get('Location'), '2FA認証の後もクエリ文字列を含めて元の URL へ戻る');
     }
 
     /**
