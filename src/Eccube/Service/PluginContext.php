@@ -57,6 +57,8 @@ class PluginContext
     public function setCode(string $code): void
     {
         $this->code = $code;
+        // 別のプラグインの composer.json を返さないよう, キャッシュを破棄する
+        $this->composerJson = null;
     }
 
     /**
