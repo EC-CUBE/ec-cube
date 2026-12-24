@@ -165,11 +165,15 @@ class PluginGenerateCommand extends Command
     protected function createConfig(string $pluginDir, string $name, string $code, string $version): void
     {
         $lowerCode = mb_strtolower($code);
+        // 引用符等を含む値でも壊れた JSON にならないよう, エスケープして埋め込む.
+        $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR;
+        $jsonVersion = json_encode($version, $jsonFlags);
+        $jsonName = json_encode($name, $jsonFlags);
         $source = <<<EOL
 {
   "name": "ec-cube/$lowerCode",
-  "version": "$version",
-  "description": "$name",
+  "version": $jsonVersion,
+  "description": $jsonName,
   "type": "eccube-plugin",
   "require": {
     "ec-cube/plugin-installer": "~0.0.7 || ^2.0"

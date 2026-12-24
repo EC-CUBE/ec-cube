@@ -123,7 +123,22 @@ final class PluginGenerateCommandTest extends EccubeTestCase
         $this->assertSame('ok', trim($process->getOutput()), $process->getErrorOutput().$process->getOutput());
     }
 
-    private function generate(): void
+    /**
+     * プラグイン名に引用符等が含まれていても, composer.json が壊れないこと.
+     */
+    public function testGeneratedComposerJsonEscapesPluginName(): void
+    {
+        $name = '雛形"検証"\\ A/B';
+        $this->generate($name);
+
+        $composer = json_decode($this->readGeneratedFile('composer.json'), true, 512, JSON_THROW_ON_ERROR);
+
+        $this->assertSame($name, $composer['description']);
+        $this->assertSame('1.0.0', $composer['version']);
+        $this->assertSame(self::PLUGIN_CODE, $composer['extra']['code']);
+    }
+
+    private function generate(string $name = 'Guard Test 6891'): void
     {
         $projectDir = static::getContainer()->getParameter('kernel.project_dir');
         $this->pluginDir = $projectDir.'/app/Plugin/'.self::PLUGIN_CODE;
@@ -137,7 +152,7 @@ final class PluginGenerateCommandTest extends EccubeTestCase
 
         $tester = new CommandTester($command);
         $exitCode = $tester->execute([
-            'name' => 'Guard Test 6891',
+            'name' => $name,
             'code' => self::PLUGIN_CODE,
             'ver' => '1.0.0',
         ]);

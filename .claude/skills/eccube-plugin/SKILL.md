@@ -93,6 +93,8 @@ class PluginManager extends AbstractPluginManager
 }
 ```
 
+> この例は**設定画面を含まないプラグイン**の最小例。生成された設定画面を残す場合は、`generate` が作った `enable()` の初期レコード（id = 1）作成を残し、そこへ処理を足す（この例で置き換えると設定画面が 500 になる）。
+
 - メソッドのシグネチャは **`(array $meta, ContainerInterface $container)`**（`Psr\Container\ContainerInterface`。Symfony の DI 版だと親と不一致で読み込み時に Fatal）。`$meta['code']` は composer.json の `extra.code`。
 - **install 直後はデフォルト無効（enabled=false）**。有効化は `eccube:plugin:enable` コマンドか管理画面で行う（無効化はコンソールコマンドが無く、管理画面から行う）。
 
