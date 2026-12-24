@@ -17,8 +17,10 @@ use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\OptimisticLockException;
 use Doctrine\ORM\PessimisticLockException;
+use Doctrine\ORM\Query;
 use Eccube\Entity\ItemHolderInterface;
 use Eccube\Entity\Order;
+use Eccube\Entity\ProductClass;
 use Eccube\Entity\ProductStock;
 use Eccube\Exception\ShoppingException;
 use Eccube\Repository\ProductStockRepository;
@@ -77,19 +79,49 @@ class StockReduceProcessor extends AbstractPurchaseProcessor
                 // 在庫チェックあり
                 /** @var ProductStock $productStock */
                 $productStock = $item->getProductClass()->getProductStock();
-                if ($productStock->getProductClassId() === null) {
-                    // 在庫に対してロックを実行
-                    $this->entityManager->lock($productStock, LockMode::PESSIMISTIC_WRITE);
-                    $this->entityManager->refresh($productStock);
-                    $productStock->setProductClassId($item->getProductClass()->getId());
-                }
                 $ProductClass = $item->getProductClass();
+                if ($productStock->getProductClassId() === null) {
+                    $this->lockAndRefresh($productStock, $ProductClass);
+                    $productStock->setProductClassId($ProductClass->getId());
+                }
                 $stock = $callback($productStock->getStock(), $item->getQuantity());
                 if ($stock < 0) {
                     throw new ShoppingException(trans('purchase_flow.over_stock', ['%name%' => $ProductClass->formattedProductName()]));
                 }
                 $productStock->setStock($stock);
             }
+        }
+    }
+
+    /**
+     * 在庫の行をロックし, ロックした読み取りの値で読み直す.
+     *
+     * - ロックと読み直しを 1 つの SELECT ... FOR UPDATE で行う. ロックの後に通常の SELECT で読み直すと,
+     *   MySQL の REPEATABLE READ ではトランザクション内で最初に読んだ時点の値が返り, 他の購入の減算を上書きする
+     * - 読み込んだ後に在庫の行が削除されていた場合 (在庫の重複行の統合等) は例外とする.
+     *   そのまま更新すると UPDATE が 0 件で終わり, 在庫の減算が失われるため
+     *
+     * @throws ShoppingException 在庫の行が削除されていた場合
+     */
+    private function lockAndRefresh(ProductStock $productStock, ProductClass $ProductClass): void
+    {
+        $locked = $this->entityManager->createQueryBuilder()
+            ->select('ps')
+            ->from(ProductStock::class, 'ps')
+            ->where('ps.id = :id')
+            ->setParameter('id', $productStock->getId())
+            ->getQuery()
+            ->setLockMode(LockMode::PESSIMISTIC_WRITE)
+            ->setHint(Query::HINT_REFRESH, true)
+            ->getOneOrNullResult();
+
+        if ($locked === null) {
+            log_warning('[在庫制御] 在庫の行が削除されていたため, 処理を中断します.', [
+                'product_class_id' => $ProductClass->getId(),
+                'product_stock_id' => $productStock->getId(),
+            ]);
+
+            throw new ShoppingException(trans('purchase_flow.product_stock_changed', ['%name%' => $ProductClass->formattedProductName()]));
         }
     }
 }

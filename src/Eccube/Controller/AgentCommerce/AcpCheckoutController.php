@@ -28,6 +28,7 @@ use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutAddress;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutCompletionService;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutLineItem;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutMessage;
+use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutMessageCode;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutMessageLevel;
 use Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutRequest;
 use Eccube\Service\AgentCommerce\CheckoutSession\CustomerResolverInterface;
@@ -35,6 +36,7 @@ use Eccube\Service\AgentCommerce\Exception\AgentCheckoutErrorCode;
 use Eccube\Service\AgentCommerce\Exception\AgentCheckoutException;
 use Eccube\Service\AgentCommerce\Exception\IdempotencyConflictException;
 use Eccube\Service\AgentCommerce\Idempotency\AgentCheckoutIdempotencyStore;
+use Eccube\Service\AgentCommerce\JsonObjectFieldNormalizer;
 use Eccube\Service\AgentCommerce\Payment\AgentPaymentMethodResolverInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -50,7 +52,7 @@ use Symfony\Component\Routing\Attribute\Route;
  * - POST   /acp/checkout_sessions/{id}       (update)   -> 200
  * - GET    /acp/checkout_sessions/{id}       (get)      -> 200
  * - POST   /acp/checkout_sessions/{id}/complete         -> 200 (order)
- * - POST   /acp/checkout_sessions/{id}/cancel           -> 200 (canceled) / 405 (確定済)
+ * - POST   /acp/checkout_sessions/{id}/cancel           -> 200 (canceled) / 405 (終端)
  *
  * 設計:
  * - セッションレスなエージェント向けに {@link CheckoutSession} で Cart/Order を束ねる。
@@ -68,6 +70,13 @@ use Symfony\Component\Routing\Attribute\Route;
  */
 class AcpCheckoutController extends AbstractController
 {
+    /**
+     * 空でも JSON object ({}) で配信しなければならないフィールド (ドット区切り).
+     *
+     * @var list<string>
+     */
+    private const JSON_OBJECT_FIELDS = ['capabilities'];
+
     public function __construct(
         private readonly BaseInfoRepository $baseInfoRepository,
         private readonly CheckoutSessionRepository $checkoutSessionRepository,
@@ -135,11 +144,12 @@ class AcpCheckoutController extends AbstractController
         $session = $this->findSession($request, $sessionId);
 
         $order = $session->getOrder();
-        if ($order !== null) {
-            return new JsonResponse($this->mapper->buildResponseFromOrder($session, $order, []), Response::HTTP_OK);
-        }
+        $body = $order !== null
+            ? $this->mapper->buildResponseFromOrder($session, $order, [])
+            : $this->mapper->buildProvisionalResponse($session, $this->provisionalRequestFromSession($session), []);
 
-        return new JsonResponse($this->mapper->buildProvisionalResponse($session, $this->provisionalRequestFromSession($session), []), Response::HTTP_OK);
+        // object 必須フィールドの {} 保証は HTTP 境界 (create/update/complete/cancel と同じ normalizer) に寄せる。
+        return new JsonResponse(JsonObjectFieldNormalizer::normalize($body, self::JSON_OBJECT_FIELDS), Response::HTTP_OK);
     }
 
     #[Route(path: '/acp/checkout_sessions/{sessionId}/complete', name: 'acp_checkout_complete', methods: ['POST'])]
@@ -191,10 +201,10 @@ class AcpCheckoutController extends AbstractController
         $session = $this->findSession($request, $sessionId);
 
         return $this->withIdempotency($request, function () use ($session): array {
-            $statusId = $session->getStatus()?->getId();
-            if (in_array($statusId, [CheckoutSessionStatus::COMPLETED, CheckoutSessionStatus::CANCELED], true)) {
-                // 既に完了/取消済のセッションは取消不可 (ACP: 405 Not Allowed)。
-                return $this->protocolError(405, 'not_allowed', 'A completed or canceled checkout session cannot be canceled.');
+            if ($session->getStatus()?->isTerminal() === true) {
+                // 終端 (完了/取消/期限切れ) のセッションは取消不可 (ACP: 405 Not Allowed)。
+                // expired を canceled に書き換えると、期限切れと明示的な取消の区別が失われる。
+                return $this->protocolError(405, 'not_allowed', 'A completed, canceled, or expired checkout session cannot be canceled.');
             }
 
             $session->setStatus($this->findStatus(CheckoutSessionStatus::CANCELED));
@@ -227,6 +237,7 @@ class AcpCheckoutController extends AbstractController
                 new AgentCheckoutMessage(
                     AgentCheckoutMessageLevel::ERROR,
                     'Shipping address is required to calculate shipping and complete checkout.',
+                    AgentCheckoutMessageCode::ADDRESS_REQUIRED,
                 ),
             ]);
 
@@ -289,7 +300,9 @@ class AcpCheckoutController extends AbstractController
             );
         }
 
-        $response = new JsonResponse($result['body'], $result['status']);
+        // capabilities は空でも object ({}) 必須 (CheckoutSessionBase.capabilities)。リプレイ本文は DB の
+        // json 列 (assoc decode) から戻るため mapper の stdClass が [] に退行する。配信直前に揃える。
+        $response = new JsonResponse(JsonObjectFieldNormalizer::normalize($result['body'], self::JSON_OBJECT_FIELDS), $result['status']);
         if ($result['replayed']) {
             // リプレイされたレスポンスである旨を広告する (SHOULD)。
             $response->headers->set('Idempotent-Replayed', 'true');
