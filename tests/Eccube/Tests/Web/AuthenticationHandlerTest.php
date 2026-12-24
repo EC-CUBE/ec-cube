@@ -134,6 +134,7 @@ final class AuthenticationHandlerTest extends AbstractWebTestCase
         yield 'スラッシュ 2 つで始まる' => ['//example.com/bar'];
         yield 'スラッシュとバックスラッシュで始まる' => ['/\\example.com/bar'];
         yield '自ホストの URL でパスがスラッシュ 2 つで始まる' => ['http://localhost//example.com/bar'];
+        yield 'クエリ文字列と # 以降が付いている' => ['//example.com/bar?x=1#f'];
     }
 
     #[DataProvider(methodName: 'schemeRelativePathProvider')]
