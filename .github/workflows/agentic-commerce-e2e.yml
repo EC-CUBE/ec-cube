@@ -229,6 +229,8 @@ jobs:
           jq -e '.ucp.version' /tmp/ucp.json          # version (YYYY-MM-DD) 必須
           jq -e '.ucp.capabilities' /tmp/ucp.json      # capabilities 宣言
           jq -e '.ucp.payment_handlers' /tmp/ucp.json  # payment_handlers レジストリ 必須
+          ## services は仕様の dev.ucp.shopping 1 本 (catalog / checkout はその endpoint からの相対パス)
+          jq -e '.ucp.services["dev.ucp.shopping"][0].endpoint | endswith("/ucp")' /tmp/ucp.json
           ## SamplePayment44 の UCP ハンドラが自動広告される (登録するだけで discovery に載る)
           jq -e '.ucp.payment_handlers["dev.ucp.payment.card"][0].id == "dev.ucp.payment.card"' /tmp/ucp.json
           jq -e '.ucp.payment_handlers["dev.ucp.payment.card"][0].version' /tmp/ucp.json  # entity version 必須
