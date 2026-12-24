@@ -47,6 +47,13 @@ class EccubeAuthenticationFailureHandler extends DefaultAuthenticationFailureHan
             if ($basePath && !str_starts_with($path, $basePath)) {
                 $path = $basePath.$path;
             }
+            // クエリ文字列と URL の # 以降を付け直す
+            if (isset($parsedUrl['query'])) {
+                $path .= '?'.$parsedUrl['query'];
+            }
+            if (isset($parsedUrl['fragment'])) {
+                $path .= '#'.$parsedUrl['fragment'];
+            }
             $response->setTargetUrl($path);
         }
 

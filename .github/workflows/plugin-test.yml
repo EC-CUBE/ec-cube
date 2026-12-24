@@ -88,6 +88,10 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
+          ## Xdebug を読み込むと PHP 全体が遅くなり, opcache が無効な php -S (CLI SAPI) はリクエストごとに
+          ## 全ファイルをコンパイルし直すため, Xdebug を外し CLI でも opcache を有効にする
+          coverage: none
+          ini-values: opcache.enable_cli=1, opcache.revalidate_freq=0
           extensions: redis
 
       - name: Initialize Composer
@@ -254,6 +258,10 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
+          ## Xdebug を読み込むと PHP 全体が遅くなり, opcache が無効な php -S (CLI SAPI) はリクエストごとに
+          ## 全ファイルをコンパイルし直すため, Xdebug を外し CLI でも opcache を有効にする
+          coverage: none
+          ini-values: opcache.enable_cli=1, opcache.revalidate_freq=0
           extensions: redis
 
       - name: Initialize Composer
@@ -420,6 +428,10 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
+          ## Xdebug を読み込むと PHP 全体が遅くなり, opcache が無効な php -S (CLI SAPI) はリクエストごとに
+          ## 全ファイルをコンパイルし直すため, Xdebug を外し CLI でも opcache を有効にする
+          coverage: none
+          ini-values: opcache.enable_cli=1, opcache.revalidate_freq=0
           extensions: redis
 
       - name: Initialize Composer
@@ -588,6 +600,10 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
+          ## Xdebug を読み込むと PHP 全体が遅くなり, opcache が無効な php -S (CLI SAPI) はリクエストごとに
+          ## 全ファイルをコンパイルし直すため, Xdebug を外し CLI でも opcache を有効にする
+          coverage: none
+          ini-values: opcache.enable_cli=1, opcache.revalidate_freq=0
           extensions: redis
 
       - name: Initialize Composer
@@ -746,6 +762,10 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
+          ## Xdebug を読み込むと PHP 全体が遅くなり, opcache が無効な php -S (CLI SAPI) はリクエストごとに
+          ## 全ファイルをコンパイルし直すため, Xdebug を外し CLI でも opcache を有効にする
+          coverage: none
+          ini-values: opcache.enable_cli=1, opcache.revalidate_freq=0
           github-token: ''
 
       - name: Initialize Composer
@@ -902,6 +922,10 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
+          ## Xdebug を読み込むと PHP 全体が遅くなり, opcache が無効な php -S (CLI SAPI) はリクエストごとに
+          ## 全ファイルをコンパイルし直すため, Xdebug を外し CLI でも opcache を有効にする
+          coverage: none
+          ini-values: opcache.enable_cli=1, opcache.revalidate_freq=0
           github-token: ''
 
       - name: Initialize Composer
