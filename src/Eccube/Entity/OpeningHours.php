@@ -24,7 +24,7 @@ use Symfony\Component\Validator\Context\ExecutionContextInterface;
  *
  * 1 レコード = 「曜日群 + 開店時刻 + 閉店時刻」で、店舗設定（BaseInfo）に複数紐づく.
  */
-#[ORM\Table(name: 'dtb_opening_hours')]
+#[ORM\Table(name: 'dtb_base_info_opening_hours')]
 #[ORM\InheritanceType('SINGLE_TABLE')]
 #[ORM\DiscriminatorColumn(name: 'discriminator_type', type: 'string', length: 255)]
 #[ORM\Entity(repositoryClass: OpeningHoursRepository::class)]
