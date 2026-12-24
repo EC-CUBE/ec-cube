@@ -16,6 +16,7 @@ declare(strict_types=1);
 namespace Eccube\Tests\Command\Env;
 
 use Eccube\Command\Env\EnvSetCommand;
+use Eccube\Form\Type\Admin\SecurityType;
 use Eccube\Service\EnvFileService;
 use Eccube\Tests\EccubeTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -23,6 +24,8 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\Dotenv\Dotenv;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Validator\ConstraintViolationList;
+use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 /**
  * ECCUBE_ADMIN_ROUTE の検証. 管理画面と同じ制約を使うため, コンテナの validator で組み立てる.
@@ -110,6 +113,34 @@ final class EnvSetCommandAdminRouteTest extends EccubeTestCase
         yield ['management'];
         yield ["'management'"];
         yield ['"management"'];
+    }
+
+    /**
+     * 制約は SecurityType と EnvSetCommand の両方に書いているため, 片方だけの変更を検出する.
+     */
+    public function testUsesSameConstraintsAsSecurityType(): void
+    {
+        $commandConstraints = null;
+        $validator = $this->createMock(ValidatorInterface::class);
+        $validator->expects($this->once())
+            ->method('validate')
+            ->willReturnCallback(function (mixed $value, mixed $constraints) use (&$commandConstraints): ConstraintViolationList {
+                $commandConstraints = $constraints;
+
+                return new ConstraintViolationList();
+            });
+
+        $command = new EnvSetCommand(new EnvFileService($this->projectDir), $this->projectDir, $validator, $this->eccubeConfig);
+        (new CommandTester($command))->execute(['assignments' => ['ECCUBE_ADMIN_ROUTE=management'], '--dry-run' => true]);
+
+        $formConstraints = static::getContainer()->get('form.factory')
+            ->create(SecurityType::class, null, ['csrf_protection' => false])
+            ->get('admin_route_dir')
+            ->getConfig()
+            ->getOption('constraints');
+
+        $this->assertNotEmpty($formConstraints);
+        $this->assertEquals($formConstraints, $commandConstraints, '管理画面と eccube:env:set で同じ制約を使うこと');
     }
 
     /**
