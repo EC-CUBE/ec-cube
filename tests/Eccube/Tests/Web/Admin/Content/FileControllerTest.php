@@ -15,6 +15,7 @@ declare(strict_types=1);
 
 namespace Eccube\Tests\Web\Admin\Content;
 
+use Eccube\Entity\AuthorityRole;
 use Eccube\Tests\Web\Admin\AbstractAdminWebTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\DomCrawler\Crawler;
@@ -210,6 +211,36 @@ final class FileControllerTest extends AbstractAdminWebTestCase
         );
         $this->assertTrue($this->client->getResponse()->isRedirect($this->generateUrl('admin_content_file', ['tree_select_file' => dirname((string) $this->getJailDir($filepath))])));
         $this->assertFileDoesNotExist($filepath);
+    }
+
+    /**
+     * ファイル管理を拒否した権限では, 表示・ダウンロード・削除も拒否される.
+     */
+    #[DataProvider(methodName: 'deniedRouteProvider')]
+    public function testDeniedByFileManagerDenyUrl(string $method, string $route, string $parameter): void
+    {
+        $filepath = $this->getUserDataDir().'/aaa.html';
+        file_put_contents($filepath, 'test');
+
+        $Member = $this->createMember();
+        $AuthorityRole = new AuthorityRole();
+        $AuthorityRole->setAuthority($Member->getAuthority());
+        $AuthorityRole->setDenyUrl('/content/file_manager');
+        $this->entityManager->persist($AuthorityRole);
+        $this->entityManager->flush();
+        $this->loginTo($Member);
+
+        $this->client->request($method, $this->generateUrl($route).'?'.$parameter.'='.$this->getJailDir($filepath));
+
+        $this->assertSame(Response::HTTP_FORBIDDEN, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->assertFileExists($filepath);
+    }
+
+    public static function deniedRouteProvider(): \Iterator
+    {
+        yield 'view' => [Request::METHOD_GET, 'admin_content_file_view', 'file'];
+        yield 'download' => [Request::METHOD_GET, 'admin_content_file_download', 'select_file'];
+        yield 'delete' => [Request::METHOD_DELETE, 'admin_content_file_delete', 'select_file'];
     }
 
     /**

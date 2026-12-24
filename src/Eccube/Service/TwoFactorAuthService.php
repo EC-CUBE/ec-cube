@@ -34,6 +34,11 @@ class TwoFactorAuthService
      */
     public const DEFAULT_COOKIE_NAME = 'eccube_2fa';
 
+    /**
+     * @var string 2段階認証の後に戻る URL を保存するセッションのキー名
+     */
+    public const TARGET_PATH_SESSION_KEY = 'eccube.admin.two_factor_auth.target_path';
+
     protected ?Request $request;
 
     protected string $cookieName = self::DEFAULT_COOKIE_NAME;
@@ -122,6 +127,55 @@ class TwoFactorAuthService
     public function verifyCode(string $authKey, string $token): bool
     {
         return $this->tfa->verifyCode($authKey, $token, 2);
+    }
+
+    /**
+     * 2段階認証の後に戻る URL を保存する.
+     *
+     * @param string $targetPath 開こうとした URL（Request::getRequestUri() の値）
+     */
+    public function saveTargetPath(Member $Member, string $targetPath): void
+    {
+        $request = $this->requestStack->getCurrentRequest();
+        if (!$request || !$request->hasSession()) {
+            return;
+        }
+
+        $request->getSession()->set(self::TARGET_PATH_SESSION_KEY, [
+            'member_id' => $Member->getId(),
+            'path' => $targetPath,
+        ]);
+    }
+
+    /**
+     * 保存した URL を取り出して削除する.
+     *
+     * 同じメンバーが保存した、管理画面配下のパスである場合だけ返す。
+     */
+    public function consumeTargetPath(Member $Member): ?string
+    {
+        $request = $this->requestStack->getCurrentRequest();
+        if (!$request || !$request->hasSession()) {
+            return null;
+        }
+
+        $saved = $request->getSession()->remove(self::TARGET_PATH_SESSION_KEY);
+        if (!is_array($saved) || ($saved['member_id'] ?? null) !== $Member->getId()) {
+            return null;
+        }
+
+        $targetPath = $saved['path'] ?? null;
+        $adminPath = $request->getBasePath().'/'.$this->eccubeConfig->get('eccube_admin_route').'/';
+        if (
+            !is_string($targetPath)
+            || !str_starts_with($targetPath, $adminPath)
+            // バックスラッシュ・制御文字を含むものは使わない
+            || preg_match('/[\\\\\x00-\x1f\x7f]/', $targetPath)
+        ) {
+            return null;
+        }
+
+        return $targetPath;
     }
 
     public function createSecret(): string
