@@ -13,6 +13,7 @@
 
 namespace Eccube\Form\Validator;
 
+use Eccube\Common\EccubeConfig;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\RouterInterface;
@@ -25,7 +26,7 @@ use Symfony\Component\Validator\Exception\UnexpectedTypeException;
  */
 class AdminRouteDirValidator extends ConstraintValidator
 {
-    public function __construct(private readonly Security $security, private readonly RouterInterface $router)
+    public function __construct(private readonly Security $security, private readonly RouterInterface $router, private readonly EccubeConfig $eccubeConfig)
     {
     }
 
@@ -79,12 +80,16 @@ class AdminRouteDirValidator extends ConstraintValidator
     private function getFrontRouteSegments(): array
     {
         $segments = [];
+        // ルート名にもパスにも admin を含まない管理画面のルート (MCP の /<管理画面の URL>/mcp 等) があるため,
+        // 現在の管理画面の URL の配下かどうかでも判定する
+        $adminPath = '/'.trim((string) $this->eccubeConfig->get('eccube_admin_route'), '/').'/';
         foreach ($this->router->getRouteCollection() as $routeName => $route) {
             $path = $route->getPath();
             // 管理画面以外
             if (false === stripos($routeName, 'admin')
                 && false === stripos($path, '/_')
                 && false === stripos($path, 'admin')
+                && !str_starts_with($path, $adminPath)
             ) {
                 foreach (explode('/', $path) as $target) {
                     if ('' !== $target) {

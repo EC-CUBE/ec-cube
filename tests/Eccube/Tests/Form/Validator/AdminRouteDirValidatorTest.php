@@ -21,6 +21,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\SecurityBundle\Security\FirewallConfig;
 use Symfony\Bundle\SecurityBundle\Security\FirewallMap;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\Routing\Route;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 final class AdminRouteDirValidatorTest extends EccubeTestCase
@@ -86,6 +87,46 @@ final class AdminRouteDirValidatorTest extends EccubeTestCase
         $violations = $this->validator->validate('cart', new AdminRouteDir());
         $this->assertCount(1, $violations);
         $this->assertSame('form_error.admin_route_dir_front_route', $violations[0]->getMessageTemplate());
+    }
+
+    /**
+     * 管理画面の URL に admin を含まない場合も, 現在の URL のまま保存できること.
+     *
+     * 管理画面の配下には, ルート名にもパスにも admin を含まないルート (MCP の /<管理画面の URL>/mcp) がある.
+     */
+    public function testAcceptsCurrentAdminRouteWithoutAdminInName(): void
+    {
+        $env = $_ENV['ECCUBE_ADMIN_ROUTE'] ?? null;
+        $server = $_SERVER['ECCUBE_ADMIN_ROUTE'] ?? null;
+        // EnvVarProcessor は $_ENV を $_SERVER より優先するため, 両方を差し替える
+        $_ENV['ECCUBE_ADMIN_ROUTE'] = $_SERVER['ECCUBE_ADMIN_ROUTE'] = 'foo';
+
+        try {
+            static::ensureKernelShutdown();
+            static::bootKernel();
+
+            $paths = array_map(
+                static fn (Route $route): string => $route->getPath(),
+                static::getContainer()->get('router')->getRouteCollection()->all()
+            );
+            $this->assertContains('/foo/mcp', $paths);
+
+            $validator = static::getContainer()->get('validator');
+            $this->assertCount(0, $validator->validate('foo', new AdminRouteDir()));
+
+            // フロントのルートは引き続き拒否する
+            $violations = $validator->validate('cart', new AdminRouteDir());
+            $this->assertCount(1, $violations);
+            $this->assertSame('form_error.admin_route_dir_front_route', $violations[0]->getMessageTemplate());
+        } finally {
+            unset($_ENV['ECCUBE_ADMIN_ROUTE'], $_SERVER['ECCUBE_ADMIN_ROUTE']);
+            if (null !== $env) {
+                $_ENV['ECCUBE_ADMIN_ROUTE'] = $env;
+            }
+            if (null !== $server) {
+                $_SERVER['ECCUBE_ADMIN_ROUTE'] = $server;
+            }
+        }
     }
 
     public function testAcceptsEmpty(): void
