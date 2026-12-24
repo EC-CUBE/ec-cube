@@ -18,11 +18,11 @@ PostgreSQL 13–18 または MySQL 8.4、フロントは SCSS / esbuild / Bootst
 docker compose -f docker-compose.yml -f docker-compose.pgsql.yml up -d   # 起動（Docker 推奨）
 
 vendor/bin/phpunit tests/Eccube/Tests/Web/ShoppingControllerTest.php    # 単一ファイル（--filter も可）
-cd e2e && npm ci && npx playwright test --project=setup --project=front-tests front-product.spec.ts
+(cd e2e && npm ci && npx playwright test --project=setup --project=front-tests front-product.spec.ts)
                                                                         # E2E。project は e2e/playwright.config.ts を参照
 vendor/bin/phpstan analyse src                                          # level 6
 vendor/bin/php-cs-fixer fix                                             # @Symfony ルール・ライセンスヘッダを自動付与
-vendor/bin/rector process --dry-run --config=rector.php
+vendor/bin/rector process --dry-run --config=rector.php                 # 先に APP_ENV=dev APP_DEBUG=1 bin/console cache:clear（dev コンテナの XML を参照する）
 npm ci && npm run build                                                 # SCSS / JS（生成物もコミットする。Skill eccube-asset）
 ```
 
@@ -63,9 +63,11 @@ Web サーバーと CLI の権限分離（`docker-compose.permission-lanes.yml`�
 ## ドメイン（コードからは読み取りにくい知識）
 
 - **受注ステータス**: `PROCESSING`（購入処理中）・`PENDING`（決済処理中）は**確定前の仮受注**。カート確定の入口で
-  `OrderHelper` が `PROCESSING` で作り、購入完了で `NEW` になる。売上集計や受注一覧はこれらを除外する（`OrderStatusFilter`）。
-  「`Order` がある＝確定済み注文」ではない。
-- **販売種別（SaleType）**: 注文を決済単位に分ける区分。販売種別が異なる商品は別の `Order` になる。
+  `OrderHelper` が `PROCESSING` で作り、購入完了で `NEW` になる。「`Order` がある＝確定済み注文」ではない。
+  自動では除外されないため、集計や一覧のクエリでは条件を書くか、`OrderStatusFilter`（既定は無効）を
+  `incomplete_order_status_hidden` で有効にして除外する。
+- **販売種別（SaleType）**: 注文を決済単位に分ける区分。Web のカートは販売種別ごとに分かれ、別の `Order` になる。
+  エージェント決済では 1 つの `Order` に販売種別ごとの `Shipping` ができる。
   使える支払方法・配送業者の組み合わせも販売種別で決まる。
 - **明細種別（OrderItemType）**: 商品だけでなく送料・手数料・値引きも `OrderItem` の 1 行。受注金額はその合算。
 - **Shipping**: 1 受注に複数あり得る（複数配送先・お届け日違い）。送料は Shipping 単位で計算する。
