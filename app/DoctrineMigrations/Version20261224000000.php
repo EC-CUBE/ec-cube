@@ -50,6 +50,7 @@ final class Version20261224000000 extends AbstractMigration
 
     public function down(Schema $schema): void
     {
-        // 誤って削除可能になった状態へ戻す必要はないため, 何もしない
+        // up() で戻した行と, もともと削除不可だった行を区別できない
+        $this->throwIrreversibleMigrationException('システム用メールテンプレートの削除可否の補正のため down は非対応です.');
     }
 }
