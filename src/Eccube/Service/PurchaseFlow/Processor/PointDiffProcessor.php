@@ -109,7 +109,7 @@ class PointDiffProcessor extends ItemHolderValidator implements PurchaseProcesso
      *
      * - ポイント設定が有効であること.
      * - $itemHolderがOrderエンティティであること.
-     * - OrderStatusが新規受付、入金済み、対応中、発送済みのどれかであること
+     * - 編集前後いずれかのOrderStatusが新規受付、入金済み、対応中、発送済みのどれかであること
      * - 会員のOrderであること.
      * - PurchaseContextでOriginHolderが渡ってきている
      */
@@ -127,25 +127,37 @@ class PointDiffProcessor extends ItemHolderValidator implements PurchaseProcesso
             return false;
         }
 
-        switch ($itemHolder->getOrderStatus()->getId()) {
-            case OrderStatus::NEW:
-            case OrderStatus::IN_PROGRESS:
-            case OrderStatus::DELIVERED:
-            case OrderStatus::PAID:
-                break;
-            default:
-                return false;
-        }
-
         if (!$itemHolder->getCustomer()) {
             return false;
         }
 
-        if (is_null($context->getOriginHolder())) {
+        $OriginHolder = $context->getOriginHolder();
+        if (is_null($OriginHolder)) {
             return false;
         }
 
-        return true;
+        if ($this->isPointUsed($itemHolder->getOrderStatus())) {
+            return true;
+        }
+
+        // 注文取消し・返品への変更時は, 編集後の利用ポイントの全額が OrderStateMachine で会員に返還される.
+        // 編集前に減算済みのポイントとの差をここで反映しておかないと, 返還額が減算額と食い違う.
+        return $OriginHolder instanceof Order
+            && $OriginHolder->getOrderStatus()
+            && $this->isPointUsed($OriginHolder->getOrderStatus());
+    }
+
+    /**
+     * 利用ポイントが会員の保有ポイントから減算されている受注ステータスかどうかを返す.
+     */
+    private function isPointUsed(OrderStatus $OrderStatus): bool
+    {
+        return in_array($OrderStatus->getId(), [
+            OrderStatus::NEW,
+            OrderStatus::IN_PROGRESS,
+            OrderStatus::DELIVERED,
+            OrderStatus::PAID,
+        ]);
     }
 
     /**
