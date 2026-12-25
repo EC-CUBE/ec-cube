@@ -241,20 +241,32 @@ final class OrderControllerTest extends AbstractAdminWebTestCase
         $this->verify();
     }
 
-    public function testBulkDelete()
+    /**
+     * 受注の一括削除は、出荷の ID を受注の ID として扱い別の受注を削除していたため撤去した.
+     *
+     * @see https://github.com/EC-CUBE/ec-cube/issues/7208
+     */
+    public function testBulkDeleteIsNotAvailable(): void
     {
         $Customer = $this->createCustomer();
-        $NewOrders = $this->createOrders(array_fill(0, 5, $Customer));
-        $orderIds = array_map(static fn ($o) => $o->getId(), $NewOrders);
+        $NewOrders = $this->createOrders(array_fill(0, 3, $Customer));
+        $orderIds = array_map(static fn (Order $Order) => $Order->getId(), $NewOrders);
+        $shippingIds = array_map(static fn (Order $Order) => $Order->getShippings()->first()->getId(), $NewOrders);
 
         $this->client->request(
             Request::METHOD_POST,
-            $this->generateUrl('admin_order_bulk_delete'),
-            ['ids' => $orderIds]
+            '/'.static::getContainer()->getParameter('eccube_admin_route').'/order/bulk_delete',
+            [
+                'ids' => array_merge($orderIds, $shippingIds),
+                Constant::TOKEN_NAME => 'dummy',
+            ]
         );
 
+        $this->assertSame(Response::HTTP_NOT_FOUND, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+
+        $this->entityManager->clear();
         $Orders = $this->entityManager->getRepository(Order::class)->findBy(['id' => $orderIds]);
-        $this->assertCount(0, $Orders);
+        $this->assertCount(3, $Orders);
     }
 
     public function testExportOrder()
@@ -724,5 +736,85 @@ final class OrderControllerTest extends AbstractAdminWebTestCase
         $this->expected = '検索結果：1件が該当しました';
         $this->actual = $crawler->filter('#search_form #search_total_count')->text();
         $this->verify();
+    }
+
+    #[DataProvider(methodName: 'provideInvalidOrderStatus')]
+    public function testUpdateOrderStatusWithInvalidValue(mixed $orderStatus): void
+    {
+        $Order = $this->orderRepository->findOneBy([]);
+        $this->assertInstanceOf(Order::class, $Order);
+        $Shipping = $Order->getShippings()->first();
+        $this->client->request(
+            Request::METHOD_PUT,
+            $this->generateUrl('admin_shipping_update_order_status', ['id' => $Shipping->getId()]),
+            [
+                'order_status' => $orderStatus,
+                Constant::TOKEN_NAME => 'dummy',
+            ],
+            [],
+            [
+                'HTTP_X-Requested-With' => 'XMLHttpRequest',
+                'CONTENT_TYPE' => 'application/json',
+            ]
+        );
+        $this->assertSame(Response::HTTP_BAD_REQUEST, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+    }
+
+    /**
+     * @return \Iterator<string, array{mixed}>
+     */
+    public static function provideInvalidOrderStatus(): \Iterator
+    {
+        yield 'alpha' => ['abc'];
+        yield 'smallint out of range' => ['32768'];
+        yield 'array' => [['1']];
+    }
+
+    /**
+     * 定義されていないソートキーは、既定の並び順で検索する.
+     */
+    public function testSearchWithUnknownSortKey(): void
+    {
+        $this->client->request(
+            Request::METHOD_POST,
+            $this->generateUrl('admin_order'),
+            ['admin_search_order' => [
+                '_token' => 'dummy',
+                'sortkey' => 'unknown',
+                'sorttype' => 'a',
+            ]]
+        );
+
+        $this->assertTrue($this->client->getResponse()->isSuccessful());
+    }
+
+    /**
+     * 出荷 ID に整数でない値・範囲外の値を含む場合は、入力エラーとして再表示する.
+     */
+    #[DataProvider(methodName: 'provideInvalidPdfIds')]
+    public function testExportPdfDownloadWithInvalidIds(string $ids): void
+    {
+        $this->client->request(
+            Request::METHOD_POST,
+            $this->generateUrl('admin_order_pdf_download'),
+            ['order_pdf' => [
+                '_token' => 'dummy',
+                'ids' => $ids,
+                'issue_date' => '2026-01-01',
+                'title' => 'お買上げ明細書(納品書)',
+            ]]
+        );
+
+        $this->assertTrue($this->client->getResponse()->isSuccessful());
+        $this->assertStringContainsString('text/html', (string) $this->client->getResponse()->headers->get('Content-Type'));
+    }
+
+    /**
+     * @return \Iterator<string, array{string}>
+     */
+    public static function provideInvalidPdfIds(): \Iterator
+    {
+        yield 'alpha' => ['1,abc'];
+        yield 'out of range' => ['2147483648'];
     }
 }

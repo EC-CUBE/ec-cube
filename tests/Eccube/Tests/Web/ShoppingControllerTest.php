@@ -33,6 +33,7 @@ use Eccube\Repository\BaseInfoRepository;
 use Eccube\Repository\PaymentRepository;
 use Eccube\Repository\TradeLawRepository;
 use Eccube\Tests\Fixture\Generator;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Test\MailerAssertionsTrait;
 use Symfony\Component\DomCrawler\Crawler;
 use Symfony\Component\HttpFoundation\Request;
@@ -850,12 +851,14 @@ final class ShoppingControllerTest extends AbstractShoppingControllerTestCase
     /**
      * カート→購入確認画面→完了画面(配送業者を変更する)
      */
-    public function testCompleteWithChangeDeliveryName()
+    public function testCompleteWithChangeDeliveryName(): void
     {
         $Customer = $this->createCustomer();
         $SaleTypeNormal = $this->entityManager->find(SaleType::class, SaleType::SALE_TYPE_NORMAL);
         $Delivery = static::getContainer()->get(Generator::class)->createDelivery();
         $Delivery->setSaleType($SaleTypeNormal);
+        // Generator の sort_no は乱数(0〜99)のため固定し, 常に手続き画面の初期選択になるようにする.
+        $Delivery->setSortNo(999);
         $this->entityManager->flush($Delivery);
         $Payments = $this->paymentRepository->findAll();
         $this->setUpPayments($Delivery, $Payments);
@@ -927,6 +930,68 @@ final class ShoppingControllerTest extends AbstractShoppingControllerTestCase
         $this->expected = $Delivery->getName();
         $this->actual = $Shipping->getShippingDeliveryName();
         $this->verify();
+    }
+
+    /**
+     * 手続き画面の初期選択とは別の配送業者に変更した場合, 受注の配送業者名も更新される
+     */
+    public function testCompleteWithChangeDeliveryFromDefault(): void
+    {
+        $Customer = $this->createCustomer();
+        /** @var Delivery $DefaultDelivery */
+        $DefaultDelivery = $this->entityManager->find(Delivery::class, 1);
+        $DefaultDelivery->setSortNo(999);
+
+        $Delivery = static::getContainer()->get(Generator::class)->createDelivery();
+        $Delivery->setSaleType($DefaultDelivery->getSaleType());
+        $Delivery->setName('変更後の配送業者');
+        $Delivery->setSortNo(0);
+
+        // 送料が変わると確認画面に進まず手続き画面に戻ることがあるため, 変更前後の送料をそろえる.
+        $fees = [];
+        foreach ($DefaultDelivery->getDeliveryFees() as $DeliveryFee) {
+            $fees[$DeliveryFee->getPref()->getId()] = $DeliveryFee->getFee();
+        }
+        foreach ($Delivery->getDeliveryFees() as $DeliveryFee) {
+            $DeliveryFee->setFee($fees[$DeliveryFee->getPref()->getId()]);
+        }
+        $this->entityManager->flush();
+        $this->setUpPayments($Delivery, $this->paymentRepository->findAll());
+
+        // カート画面
+        $this->scenarioCartIn($Customer);
+
+        // 手続き画面
+        $crawler = $this->scenarioConfirm($Customer);
+        $this->assertSame('ご注文手続き', $crawler->filter('.ec-pageHeader h1')->text());
+
+        $Order = $this->entityManager->getRepository(Order::class)->findOneBy(['Customer' => $Customer]);
+        $this->assertInstanceOf(Order::class, $Order);
+        $this->assertSame($DefaultDelivery->getName(), $Order->getShippings()->first()->getShippingDeliveryName(), '変更前は初期選択の配送業者');
+
+        // 確認画面
+        $crawler = $this->scenarioComplete(
+            $Customer,
+            $this->generateUrl('shopping_confirm'),
+            [
+                [
+                    'Delivery' => $Delivery->getId(),
+                    'DeliveryTime' => null,
+                ],
+            ]
+        );
+        $this->assertSame('ご注文内容のご確認', $crawler->filter('.ec-pageHeader h1')->text());
+
+        // 完了画面
+        $this->scenarioComplete($Customer, $this->generateUrl('shopping_checkout'), [], true);
+        $this->assertTrue($this->client->getResponse()->isRedirect($this->generateUrl('shopping_complete')));
+
+        // 保存された受注のチェック
+        $Shipping = $this->entityManager->getRepository(Shipping::class)->findOneBy(['Order' => $Order->getId()]);
+        $this->assertInstanceOf(Shipping::class, $Shipping);
+        $this->entityManager->refresh($Shipping);
+        $this->assertSame($Delivery->getId(), $Shipping->getDelivery()->getId());
+        $this->assertSame('変更後の配送業者', $Shipping->getShippingDeliveryName());
     }
 
     /**
@@ -1452,5 +1517,50 @@ final class ShoppingControllerTest extends AbstractShoppingControllerTestCase
             $this->entityManager->persist($PaymentOption);
             $this->entityManager->flush($PaymentOption);
         }
+    }
+
+    /**
+     * 配送方法に整数でない値・範囲外の値を送っても、入力エラーとして扱う.
+     */
+    #[DataProvider(methodName: 'provideInvalidDelivery')]
+    public function testConfirmWithInvalidDelivery(string $delivery): void
+    {
+        $Customer = $this->createCustomer();
+        $this->scenarioCartIn($Customer);
+        $this->scenarioConfirm($Customer);
+
+        $this->scenarioComplete($Customer, $this->generateUrl('shopping_confirm'), [
+            ['Delivery' => $delivery, 'DeliveryTime' => ''],
+        ]);
+
+        $this->assertLessThan(Response::HTTP_INTERNAL_SERVER_ERROR, $this->client->getResponse()->getStatusCode());
+    }
+
+    #[DataProvider(methodName: 'provideInvalidDelivery')]
+    public function testRedirectToWithInvalidDelivery(string $delivery): void
+    {
+        $Customer = $this->createCustomer();
+        $this->scenarioCartIn($Customer);
+        $this->scenarioConfirm($Customer);
+
+        $this->scenarioRedirectTo($Customer, [
+            '_shopping_order' => [
+                'Shippings' => [['Delivery' => $delivery, 'DeliveryTime' => '']],
+                'Payment' => 3,
+                'redirect_to' => $this->generateUrl('shopping'),
+                '_token' => 'dummy',
+            ],
+        ]);
+
+        $this->assertLessThan(Response::HTTP_INTERNAL_SERVER_ERROR, $this->client->getResponse()->getStatusCode());
+    }
+
+    /**
+     * @return \Iterator<string, array{string}>
+     */
+    public static function provideInvalidDelivery(): \Iterator
+    {
+        yield 'alpha' => ['abc'];
+        yield 'out of range' => ['2147483648'];
     }
 }

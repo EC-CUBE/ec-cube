@@ -106,8 +106,8 @@ class AgentCheckoutCompletionService
             return new AgentCheckoutCompletionResult($this->requireStatus(CheckoutSessionStatus::COMPLETED), $session->getOrder());
         }
 
-        // 終端ステータスは確定不能 (プロトコル系エラー)。
-        if (in_array($statusId, [CheckoutSessionStatus::CANCELED, CheckoutSessionStatus::EXPIRED], true)) {
+        // 終端ステータスは確定不能 (プロトコル系エラー)。completed は上で冪等に返すため、ここに来るのは canceled/expired。
+        if ($session->getStatus()?->isTerminal() === true) {
             throw new AgentCheckoutException(AgentCheckoutErrorCode::INVALID_SESSION_STATE, 'The checkout session is in a terminal state and cannot be completed.');
         }
 
@@ -309,7 +309,8 @@ class AgentCheckoutCompletionService
         $statusId = $outcome->retryable ? CheckoutSessionStatus::READY : CheckoutSessionStatus::CANCELED;
         $session->setStatus($this->requireStatus($statusId));
 
-        $message = new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, $this->errorMessageFor($outcome));
+        // 再試行不能な失敗はセッションを取り消すため、同じセッションへの再 complete では解消しない。
+        $message = new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, $this->errorMessageFor($outcome), AgentCheckoutMessageCode::PAYMENT_FAILED, $outcome->retryable);
 
         return new AgentCheckoutCompletionResult($session->getStatus() ?? $this->requireStatus($statusId), null, [$message]);
     }
