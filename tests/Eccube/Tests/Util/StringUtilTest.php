@@ -503,6 +503,11 @@ final class StringUtilTest extends TestCase
         $this->assertSame($this->expected, $this->actual);
     }
 
+    public function testEscapeLike(): void
+    {
+        $this->assertSame('100!%!_!!abc\\', StringUtil::escapeLike('100%_!abc\\'));
+    }
+
     /**
      * @param mixed $env
      * @param mixed $replacement
