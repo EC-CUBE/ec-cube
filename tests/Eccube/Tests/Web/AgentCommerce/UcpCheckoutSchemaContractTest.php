@@ -15,8 +15,15 @@ declare(strict_types=1);
 
 namespace Eccube\Tests\Web\AgentCommerce;
 
+use Eccube\Entity\Master\OrderItemType;
+use Eccube\Entity\Master\TaxDisplayType;
+use Eccube\Entity\Master\TaxType;
+use Eccube\Entity\Order;
+use Eccube\Entity\OrderItem;
+use Eccube\Entity\Payment;
 use Eccube\Entity\ProductClass;
 use Eccube\Repository\BaseInfoRepository;
+use Eccube\Service\PurchaseFlow\DiscountProcessor;
 use Eccube\Tests\EccubeTestCase;
 use Eccube\Tests\Service\AgentCommerce\Schema\SchemaValidatorTrait;
 use Symfony\Component\HttpFoundation\Request;
@@ -129,6 +136,27 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
         $this->assertSame('canceled', json_decode($raw, true)['status'] ?? null, 'cancel は canceled を返す前提');
 
         $this->assertConformsToCheckoutSchema($raw, 'A cancel response (status=canceled) MUST satisfy shopping/checkout.json.');
+    }
+
+    /**
+     * 値引きと手数料のある受注の応答. 符号の制約はバリデータが評価しないため assertTotalsSemantics() が担保する.
+     */
+    public function testResponseWithDiscountAndFeeMatchesCheckoutSchema(): void
+    {
+        foreach ($this->entityManager->getRepository(Payment::class)->findAll() as $Payment) {
+            $Payment->setCharge('330');
+        }
+        $this->entityManager->flush();
+        $this->addDiscountToShoppingFlow('-100');
+
+        $raw = $this->requestJson('POST', '/ucp/checkout-sessions', $this->createPayload($this->createPurchasableProductClassId()));
+        $this->assertSame(Response::HTTP_CREATED, $this->client->getResponse()->getStatusCode(), $raw);
+
+        $amounts = array_column(json_decode($raw, true)['totals'] ?? [], 'amount', 'type');
+        $this->assertSame(-100, $amounts['discount'] ?? null, '値引きは負の discount 行に出す');
+        $this->assertSame(330, $amounts['fee'] ?? null, '決済手数料は正の fee 行に出す');
+
+        $this->assertConformsToCheckoutSchema($raw, 'A response with discount and fee totals MUST satisfy shopping/checkout.json.');
     }
 
     // --- 負例: バリデータが構造制約を評価していることの証明 --------------------
@@ -258,6 +286,31 @@ final class UcpCheckoutSchemaContractTest extends EccubeTestCase
         $this->assertInstanceOf(\stdClass::class, $document, 'The response body MUST be a JSON object: '.$raw);
 
         return $document;
+    }
+
+    /**
+     * プラグイン等が値引明細を追加した状態を、実際の PurchaseFlow で再現する.
+     */
+    private function addDiscountToShoppingFlow(string $price): void
+    {
+        $processor = $this->createStub(DiscountProcessor::class);
+        $processor->method('addDiscountItem')->willReturnCallback(function (Order $Order) use ($price): null {
+            $OrderItem = new OrderItem();
+            $OrderItem->setOrder($Order)
+                ->setProductName('値引き')
+                ->setPrice($price)
+                ->setQuantity('1')
+                ->setTax('0')
+                ->setTaxRate('0')
+                ->setOrderItemType($this->entityManager->find(OrderItemType::class, OrderItemType::DISCOUNT))
+                ->setTaxDisplayType($this->entityManager->find(TaxDisplayType::class, TaxDisplayType::INCLUDED))
+                ->setTaxType($this->entityManager->find(TaxType::class, TaxType::NON_TAXABLE));
+            $Order->addItem($OrderItem);
+
+            return null;
+        });
+
+        self::getContainer()->get('eccube.purchase.flow.shopping')->addDiscountProcessor($processor);
     }
 
     private function createPurchasableProductClassId(string $stock = '100'): int
