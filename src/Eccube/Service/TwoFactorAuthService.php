@@ -40,6 +40,11 @@ class TwoFactorAuthService
      */
     public const TARGET_PATH_SESSION_KEY = 'eccube.admin.two_factor_auth.target_path';
 
+    /**
+     * @var string 検証済みの 2段階認証 Cookie を保存するセッションのキー名
+     */
+    public const VERIFIED_SESSION_KEY = 'eccube.admin.two_factor_auth.verified';
+
     protected ?Request $request;
 
     protected string $cookieName = self::DEFAULT_COOKIE_NAME;
@@ -78,14 +83,13 @@ class TwoFactorAuthService
         $request = $this->request ?? $this->requestStack->getCurrentRequest();
         if ($request && $json = $request->cookies->get($this->cookieName)) {
             $configs = json_decode($json);
-            $hasher = $this->passwordHasherFactory->getPasswordHasher($Member);
 
             if (
                 $configs
                 && isset($configs->{$Member->getId()})
                 && ($config = $configs->{$Member->getId()})
                 && property_exists($config, 'key')
-                && $hasher->verify($config->key, $Member->getId().$Member->getTwoFactorAuthKey())
+                && $this->verifyCookieKey($request, $Member, (string) $config->key)
                 && (
                     $this->expire == 0
                     || (property_exists($config, 'date') && ($config->date && $config->date > date('U', strtotime('-'.$this->expire.' day'))))
@@ -96,6 +100,33 @@ class TwoFactorAuthService
         }
 
         return false;
+    }
+
+    /**
+     * Cookie の key が、このメンバーの 2段階認証キーから作られたものかを検証する.
+     *
+     * パスワードハッシュの検証は意図的に重い処理で、管理画面への全リクエスト（商品画像の読み込み等も含む）で
+     * 実行すると応答が遅くなる。検証に成功した組み合わせをセッションに残し、同じセッションでは検証を繰り返さない。
+     * Cookie の key・メンバー・2段階認証キーのどれかが変われば一致しなくなり、改めて検証する。
+     */
+    private function verifyCookieKey(Request $request, Member $Member, string $key): bool
+    {
+        $plain = $Member->getId().$Member->getTwoFactorAuthKey();
+        $session = $request->hasSession() ? $request->getSession() : null;
+        $verified = hash_hmac('sha256', $key, $plain);
+
+        $saved = $session?->get(self::VERIFIED_SESSION_KEY);
+        if (is_string($saved) && hash_equals($verified, $saved)) {
+            return true;
+        }
+
+        if (!$this->passwordHasherFactory->getPasswordHasher($Member)->verify($key, $plain)) {
+            return false;
+        }
+
+        $session?->set(self::VERIFIED_SESSION_KEY, $verified);
+
+        return true;
     }
 
     public function createAuthedCookie(Member $Member): Cookie
