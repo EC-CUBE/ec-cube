@@ -13,7 +13,6 @@
 
 namespace Eccube\Controller\Admin\Order;
 
-use Eccube\Common\Constant;
 use Eccube\Controller\AbstractController;
 use Eccube\Entity\ExportCsvRow;
 use Eccube\Entity\Master\CsvType;
@@ -40,6 +39,7 @@ use Eccube\Service\OrderPdfService;
 use Eccube\Service\OrderStateMachine;
 use Eccube\Service\PurchaseFlow\PurchaseFlow;
 use Eccube\Util\FormUtil;
+use Eccube\Util\IdUtil;
 use Eccube\Util\StringUtil;
 use Knp\Component\Pager\PaginatorInterface;
 use Symfony\Bridge\Twig\Attribute\Template;
@@ -244,27 +244,6 @@ class OrderController extends AbstractController
         ];
     }
 
-    #[Route(path: '/%eccube_admin_route%/order/bulk_delete', name: 'admin_order_bulk_delete', methods: ['POST'])]
-    public function bulkDelete(Request $request): RedirectResponse
-    {
-        $this->isTokenValid();
-        $ids = $request->get('ids');
-        foreach ($ids as $order_id) {
-            $Order = $this->orderRepository
-                ->find($order_id);
-            if ($Order) {
-                $this->entityManager->remove($Order);
-                log_info('受注削除', [$Order->getId()]);
-            }
-        }
-
-        $this->entityManager->flush();
-
-        $this->addSuccess('admin.common.delete_complete', 'admin');
-
-        return $this->redirectToRoute('admin_order', ['resume' => Constant::ENABLED]);
-    }
-
     /**
      * 受注CSVの出力.
      */
@@ -408,7 +387,8 @@ class OrderController extends AbstractController
         }
 
         $Order = $Shipping->getOrder();
-        $OrderStatus = $this->entityManager->find(OrderStatus::class, $request->get('order_status'));
+        $orderStatusId = IdUtil::toId($request->get('order_status'), IdUtil::SMALLINT_MAX);
+        $OrderStatus = null !== $orderStatusId ? $this->entityManager->find(OrderStatus::class, $orderStatusId) : null;
 
         if (!$OrderStatus) {
             return $this->json(['status' => 'NG'], 400);
