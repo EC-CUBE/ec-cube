@@ -80,7 +80,7 @@ class ProductRepository extends AbstractRepository
         return $qb
             ->getQuery()
             ->enableResultCache($this->eccubeConfig['eccube_result_cache_lifetime_short'])
-            ->getSingleResult();
+            ->getOneOrNullResult();
     }
 
     /**

@@ -349,6 +349,16 @@ final class ProductControllerTest extends AbstractAdminWebTestCase
         $this->assertTrue($this->client->getResponse()->isSuccessful());
     }
 
+    /**
+     * 存在しない商品 ID の編集画面は 404 になる.
+     */
+    public function testRoutingAdminProductProductEditNotFound(): void
+    {
+        $this->client->request(Request::METHOD_GET, $this->generateUrl('admin_product_product_edit', ['id' => 99999999]));
+
+        $this->assertSame(Response::HTTP_NOT_FOUND, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+    }
+
     public function testEditWithPost()
     {
         $Product = $this->createProduct(null, 0);
