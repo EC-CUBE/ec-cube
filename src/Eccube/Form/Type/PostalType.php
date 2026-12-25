@@ -74,6 +74,7 @@ class PostalType extends AbstractType
             'attr' => [
                 'class' => 'p-postal-code',
                 'placeholder' => 'common.postal_code_sample',
+                'aria-label' => trans('common.postal_code'),
             ],
             'trim' => true,
         ]);
