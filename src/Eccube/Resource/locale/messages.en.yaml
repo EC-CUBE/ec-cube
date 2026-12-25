@@ -960,6 +960,7 @@ admin.order.bulk_action__confirm_view_mail_body: Review Contents
 admin.order.bulk_action__confirm_message: This will change the saved data. Unsaved information will be lost. Please save your edit first.
 admin.order.bulk_action__in_progress_message: Processing ...
 admin.order.bulk_action__complete_message: Completed.
+admin.order.bulk_action__partial_complete_message: "Changed %success% of %total%. See below for those that could not be changed."
 admin.order.shipping_mail_send: Send Shipping Notice
 admin.order.shipping_mail_send__confirm_title: Send shipping notice.
 admin.order.shipping_mail_send__confirm_message: Sending the shipping notice. Please review the contents before pressing [Send]. Note that you will not able to revert this action.

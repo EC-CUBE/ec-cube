@@ -959,6 +959,7 @@ admin.order.bulk_action__confirm_view_mail_body: メールの文面を確認
 admin.order.bulk_action__confirm_message: この操作は保存済みのデータに対して処理を行います。また、編集中で登録が完了していない情報は失われます。登録が完了していない情報がある場合は先に登録を完了してください。
 admin.order.bulk_action__in_progress_message: 処理中...
 admin.order.bulk_action__complete_message: 完了しました。
+admin.order.bulk_action__partial_complete_message: "%total%件中%success%件の対応状況を変更しました。変更できなかったものは下に表示しています。"
 admin.order.shipping_mail_send: 出荷メール送信
 admin.order.shipping_mail_send__confirm_title: 出荷お知らせメールを送信します
 admin.order.shipping_mail_send__confirm_message: 出荷お知らせメールを送信します。メールの文面を確認してから［送信］ボタンを押してください。この操作は取り消すことができません。ご注意ください。
