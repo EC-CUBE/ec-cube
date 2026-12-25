@@ -49,9 +49,12 @@ class PointDiffProcessor extends ItemHolderValidator implements PurchaseProcesso
 
         $diffUsePoint = $this->getDiffOfUsePoint($itemHolder, $context);
 
+        // 取消し・返品から戻すときに減算されるのは, 編集前との差ではなく編集後の全額
+        $newUsePoint = $this->isReactivated($itemHolder, $context) ? $itemHolder->getUsePoint() : $diffUsePoint;
+
         // 所有ポイント < 新規利用ポイント
         $Customer = $itemHolder->getCustomer();
-        if ($diffUsePoint > 0 && $Customer->getPoint() < $diffUsePoint) {
+        if ($diffUsePoint > 0 && $Customer->getPoint() < $newUsePoint) {
             $this->throwInvalidItemException('purchase_flow.over_customer_point');
         }
     }
@@ -65,7 +68,7 @@ class PointDiffProcessor extends ItemHolderValidator implements PurchaseProcesso
     #[\Override]
     public function prepare(ItemHolderInterface $itemHolder, PurchaseContext $context): void
     {
-        if (!$this->supports($itemHolder, $context)) {
+        if (!$this->supports($itemHolder, $context) || $this->isReactivated($itemHolder, $context)) {
             return;
         }
 
@@ -90,7 +93,7 @@ class PointDiffProcessor extends ItemHolderValidator implements PurchaseProcesso
     #[\Override]
     public function rollback(ItemHolderInterface $itemHolder, PurchaseContext $context): void
     {
-        if (!$this->supports($itemHolder, $context)) {
+        if (!$this->supports($itemHolder, $context) || $this->isReactivated($itemHolder, $context)) {
             return;
         }
 
@@ -109,7 +112,7 @@ class PointDiffProcessor extends ItemHolderValidator implements PurchaseProcesso
      *
      * - ポイント設定が有効であること.
      * - $itemHolderがOrderエンティティであること.
-     * - OrderStatusが新規受付、入金済み、対応中、発送済みのどれかであること
+     * - 編集前後いずれかのOrderStatusが新規受付、入金済み、対応中、発送済みのどれかであること
      * - 会員のOrderであること.
      * - PurchaseContextでOriginHolderが渡ってきている
      */
@@ -127,25 +130,54 @@ class PointDiffProcessor extends ItemHolderValidator implements PurchaseProcesso
             return false;
         }
 
-        switch ($itemHolder->getOrderStatus()->getId()) {
-            case OrderStatus::NEW:
-            case OrderStatus::IN_PROGRESS:
-            case OrderStatus::DELIVERED:
-            case OrderStatus::PAID:
-                break;
-            default:
-                return false;
-        }
-
         if (!$itemHolder->getCustomer()) {
             return false;
         }
 
-        if (is_null($context->getOriginHolder())) {
+        $OriginHolder = $context->getOriginHolder();
+        if (is_null($OriginHolder)) {
             return false;
         }
 
-        return true;
+        if ($this->isPointUsed($itemHolder->getOrderStatus())) {
+            return true;
+        }
+
+        // 注文取消し・返品への変更時は, 編集後の利用ポイントの全額が OrderStateMachine で会員に返還される.
+        // 編集前に減算済みのポイントとの差をここで反映しておかないと, 返還額が減算額と食い違う.
+        return $OriginHolder instanceof Order
+            && $OriginHolder->getOrderStatus()
+            && $this->isPointUsed($OriginHolder->getOrderStatus());
+    }
+
+    /**
+     * 注文取消し・返品から, 利用ポイントを減算する受注ステータスへ戻す編集かどうかを返す.
+     *
+     * このとき編集前の利用ポイントは返還済みで, 編集後の全額が OrderStateMachine で減算される.
+     * ここで編集前との差を減算すると, 二重に減算される.
+     */
+    private function isReactivated(ItemHolderInterface $itemHolder, PurchaseContext $context): bool
+    {
+        $OriginHolder = $context->getOriginHolder();
+
+        return $itemHolder instanceof Order
+            && $this->isPointUsed($itemHolder->getOrderStatus())
+            && $OriginHolder instanceof Order
+            && $OriginHolder->getOrderStatus()
+            && in_array($OriginHolder->getOrderStatus()->getId(), [OrderStatus::CANCEL, OrderStatus::RETURNED]);
+    }
+
+    /**
+     * 利用ポイントが会員の保有ポイントから減算されている受注ステータスかどうかを返す.
+     */
+    private function isPointUsed(OrderStatus $OrderStatus): bool
+    {
+        return in_array($OrderStatus->getId(), [
+            OrderStatus::NEW,
+            OrderStatus::IN_PROGRESS,
+            OrderStatus::DELIVERED,
+            OrderStatus::PAID,
+        ]);
     }
 
     /**
