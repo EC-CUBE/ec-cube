@@ -264,7 +264,8 @@ class UcpCheckoutSessionMapper
     /**
      * `Order` の金額から UCP totals[] を組み立てる.
      *
-     * subtotal と total は常に出力し、discount(負)/fulfillment/fee(代引手数料)/tax は非零のときのみ出力する。
+     * subtotal と total は常に出力し、discount(負)/fulfillment/fee(代引手数料) は非零のときのみ出力する。
+     * 各行は税込のため tax 行は出さない (内税を加算行として出すと、内訳の合計が total を超える)。
      *
      * @return list<array<string, mixed>>
      */
@@ -291,11 +292,6 @@ class UcpCheckoutSessionMapper
         $fee = $convert($order->getCharge());
         if ($fee !== 0) {
             $totals[] = ['type' => 'fee', 'amount' => $fee];
-        }
-
-        $tax = $convert($order->getTax());
-        if ($tax !== 0) {
-            $totals[] = ['type' => 'tax', 'amount' => $tax];
         }
 
         $totals[] = ['type' => 'total', 'amount' => $convert($order->getPaymentTotal())];

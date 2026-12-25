@@ -18,6 +18,7 @@ namespace Eccube\Tests\Web\AgentCommerce;
 use Eccube\Entity\CheckoutSession;
 use Eccube\Entity\Master\CheckoutSessionStatus;
 use Eccube\Entity\Order;
+use Eccube\Entity\Payment;
 use Eccube\Entity\ProductClass;
 use Eccube\Repository\BaseInfoRepository;
 use Eccube\Service\AgentCommerce\Payment\AgentCheckoutPaymentHandlerRegistry;
@@ -148,6 +149,31 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
         $this->assertArrayHasKey('order', $completed, 'complete 後は order を含む (MUST)');
         $this->assertNotEmpty($completed['order']['id']);
         $this->assertNotEmpty($completed['order']['permalink_url'], 'order.permalink_url は必須');
+    }
+
+    /**
+     * 各行は税込のため、内税を tax 行に重ねて出さず、内訳の合計を total に一致させる.
+     *
+     * @see https://github.com/Universal-Commerce-Protocol/ucp/blob/v2026-04-08/docs/specification/checkout.md#verification
+     */
+    public function testTotalsBreakdownSumsToTotal(): void
+    {
+        foreach ($this->entityManager->getRepository(Payment::class)->findAll() as $Payment) {
+            $Payment->setCharge('330');
+        }
+        $this->entityManager->flush();
+        $ProductClass = $this->createPurchasableProductClass();
+
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
+        $this->assertSame(Response::HTTP_CREATED, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+
+        $amounts = array_column($created['totals'], 'amount', 'type');
+        $this->assertSame(330, $amounts['fee'] ?? null, '決済手数料を含む応答である前提');
+        $this->assertArrayNotHasKey('tax', $amounts, '税込の内訳に内税を重ねて出さない');
+
+        $total = $amounts['total'];
+        unset($amounts['total']);
+        $this->assertSame($total, array_sum($amounts), 'totals の内訳の合計は total と一致する (不一致ならプラットフォームは自動で complete してはならない)');
     }
 
     /**

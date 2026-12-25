@@ -17,6 +17,7 @@ namespace Eccube\Tests\Web\AgentCommerce;
 
 use Eccube\Entity\CheckoutSession;
 use Eccube\Entity\Master\CheckoutSessionStatus;
+use Eccube\Entity\Payment;
 use Eccube\Entity\ProductClass;
 use Eccube\Repository\BaseInfoRepository;
 use Eccube\Tests\EccubeTestCase;
@@ -161,6 +162,29 @@ final class AcpCheckoutControllerTest extends EccubeTestCase
         $this->getJson('/acp/checkout_sessions/'.$sessionId);
         $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
         $this->assertStringContainsString('"capabilities":{}', (string) $this->client->getResponse()->getContent(), 'capabilities MUST serialize as {} (object) on GET of a completed session too');
+    }
+
+    /**
+     * 各行は税込のため、内税を tax 行に重ねて出さず、内訳の合計を total に一致させる.
+     */
+    public function testTotalsBreakdownSumsToTotal(): void
+    {
+        foreach ($this->entityManager->getRepository(Payment::class)->findAll() as $Payment) {
+            $Payment->setCharge('330');
+        }
+        $this->entityManager->flush();
+        $ProductClass = $this->createPurchasableProductClass();
+
+        $created = $this->postJson('/acp/checkout_sessions', $this->createPayload((int) $ProductClass->getId()));
+        $this->assertSame(Response::HTTP_CREATED, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+
+        $amounts = array_column($created['totals'], 'amount', 'type');
+        $this->assertSame(330, $amounts['fee'] ?? null, '決済手数料を含む応答である前提');
+        $this->assertArrayNotHasKey('tax', $amounts, '税込の内訳に内税を重ねて出さない');
+
+        $total = $amounts['total'];
+        unset($amounts['total']);
+        $this->assertSame($total, array_sum($amounts), 'totals の内訳の合計は total と一致する');
     }
 
     public function testCreateWithoutAddressIsNotReadyForPayment(): void
