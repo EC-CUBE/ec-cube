@@ -205,6 +205,27 @@ final class TamperedFormInputTest extends AbstractAdminWebTestCase
         $this->assertTrue($this->client->getResponse()->isSuccessful());
     }
 
+    /**
+     * 支払方法の fixed (hidden) を空や配列にしても 500 にならず, 入力エラーとして画面へ戻る.
+     */
+    #[DataProvider(methodName: 'provideInvalidValues')]
+    public function testFixedOfPayment(mixed $value): void
+    {
+        $Payment = $this->entityManager->find(Payment::class, 1);
+
+        $this->submitTampered(
+            $this->generateUrl('admin_setting_shop_payment_edit', ['id' => 1]),
+            'payment_register',
+            ['payment_register', 'fixed'],
+            $value
+        );
+
+        $this->assertTrue($this->client->getResponse()->isSuccessful());
+        $this->entityManager->clear();
+        $this->assertInstanceOf(Payment::class, $Payment);
+        $this->assertSame($Payment->isFixed(), $this->entityManager->find(Payment::class, 1)->isFixed());
+    }
+
     #[DataProvider(methodName: 'provideInvalidValues')]
     public function testVisibleOfFaq(mixed $value): void
     {

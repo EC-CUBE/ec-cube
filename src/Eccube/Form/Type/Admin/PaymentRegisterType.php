@@ -87,7 +87,11 @@ class PaymentRegisterType extends AbstractType
             ])
             ->add('charge', PriceType::class, [
             ])
-            ->add('fixed', HiddenType::class)
+            ->add('fixed', HiddenType::class, [
+                'constraints' => [
+                    new Assert\NotNull(),
+                ],
+            ])
             ->addEventListener(FormEvents::POST_SUBMIT, function ($event): void {
                 $form = $event->getForm();
                 $ruleMax = $form['rule_max']->getData();

@@ -32,6 +32,7 @@ final class PaymentRegisterTypeTest extends AbstractTypeTestCase
         'rule_min' => '100',
         'rule_max' => '10000',
         'visible' => '1',
+        'fixed' => '1',
     ];
 
     protected function setUp(): void
