@@ -51,11 +51,13 @@ class RepeatedEmailType extends AbstractType
             'first_options' => [
                 'attr' => [
                     'placeholder' => 'common.mail_address_sample',
+                    'aria-label' => trans('common.mail_address'),
                 ],
             ],
             'second_options' => [
                 'attr' => [
                     'placeholder' => 'common.repeated_confirm',
+                    'aria-label' => trans('common.mail_address_confirm'),
                 ],
             ],
             'error_bubbling' => false,

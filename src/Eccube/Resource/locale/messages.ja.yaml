@@ -35,13 +35,17 @@ common.shop_name: 店名
 common.address: 住所
 common.pref: 都道府県
 common.postal_symbol: 〒
+common.postal_code: 郵便番号
 common.postal_code_sample: 例：5300001
 common.search_postal_code: 郵便番号検索
+common.address_01: 市区町村名
+common.address_02: 番地・ビル名
 common.address_sample_01: 市区町村名(例：大阪市北区)
 common.address_sample_02: 番地・ビル名(例：西梅田1丁目6-8)
 common.phone_number: 電話番号
 common.phone_number_sample: 例：11122223333
 common.mail_address: メールアドレス
+common.mail_address_confirm: メールアドレス(確認)
 common.mail_address_sample: 例：ec-cube@example.com
 common.repeated_confirm: 確認のためもう一度入力してください
 common.password: パスワード
