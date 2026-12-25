@@ -18,10 +18,12 @@ file that was distributed with this source code.
 {% block javascript %}
 {% if app.flashes('eccube.admin.disable_maintenance') %}
 <script>
-$(function() {
+document.addEventListener('DOMContentLoaded', function() {
     // メンテナンスモード解除
-    $.post("{{ url('admin_disable_maintenance', { 'mode': 'auto_maintenance' }) }}");
-})
+    window.eccubeFetch("{{ url('admin_disable_maintenance', { 'mode': 'auto_maintenance' }) }}", {
+        method: 'POST'
+    });
+});
 </script>
 {% endif %}
 {% endblock %}

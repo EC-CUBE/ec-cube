@@ -547,4 +547,169 @@ test.describe('Admin Order (EA04)', () => {
     await modal.locator('[data-bs-dismiss="modal"]').first().click();
     await expect(page.locator('[id^="order_memo_"].modal.show')).toHaveCount(0);
   });
+
+  test('order_受注編集 保存済みのお届け時間が画面を開いても保持される', async ({ page }) => {
+    await goOrderList(page);
+    await searchOrder(page, 'order1');
+    await expect(page.locator(searchResultMsg)).not.toContainText('検索結果：0件が該当しました');
+    await page.locator('#search_result tbody tr:first-child a.action-edit').click();
+    await page.waitForLoadState('load');
+    await expect(page.locator(pageTitle)).toContainText('受注登録');
+
+    // お届け時間の選択肢を持つ配送業者 (サンプル業者: 午前 / 午後) を選び, 午後を保存する
+    await page.locator('#order_Shipping_Delivery').selectOption({ label: 'サンプル業者' });
+    await page.locator('#order_Shipping_DeliveryTime').selectOption({ label: '午後' });
+    await page.locator('#form1 button[value="register"]').click();
+    await page.waitForLoadState('load');
+    await expect(page.locator('.alert-success').first()).toContainText('保存しました');
+
+    // 開き直しても, サーバーが描画した選択値が JS の初期化で消えない
+    await page.reload();
+    await page.waitForLoadState('load');
+    await expect(page.locator('#order_Shipping_DeliveryTime option:checked')).toHaveText('午後');
+  });
+
+  test('order_納品書アイコン 別窓を開いても元のタブは一覧に留まる', async ({ page }) => {
+    await goOrderList(page);
+    await searchOrder(page, '');
+    await expect(page.locator(searchResultMsg)).not.toContainText('検索結果：0件が該当しました');
+    const listUrl = page.url();
+
+    await page.evaluate(() => document.querySelectorAll('.tooltip').forEach((el) => el.remove()));
+    const [popup] = await Promise.all([
+      page.waitForEvent('popup'),
+      page.locator('#search_result .pdf-print').first().click(),
+    ]);
+    await popup.waitForLoadState('load');
+    await expect(popup.locator('.c-pageTitle')).toContainText('納品書出力');
+
+    // リンクの既定動作が止まっていないと, 元のタブも納品書出力の URL へ遷移する
+    await page.waitForTimeout(1000);
+    expect(page.url()).toBe(listUrl);
+    await expect(page.locator(searchResultMsg)).toBeVisible();
+
+    await popup.close();
+  });
+
+  test('order_検索結果 0 件でも画面の JS が例外で止まらない', async ({ page }) => {
+    const errors: Error[] = [];
+    page.on('pageerror', (error) => errors.push(error));
+
+    await goOrderList(page);
+    await searchOrder(page, 'no-such-order-for-e2e');
+    await expect(page.locator(searchErrorMsg).first()).toContainText('検索条件に合致するデータが見つかりませんでした');
+
+    expect(errors).toEqual([]);
+  });
+
+  // 受注登録は必須項目が空のまま開く. 入力チェックで送信が止まらないことも合わせて確認する
+  for (const { label, openModal, addButton } of [
+    {
+      label: 'その他明細',
+      openModal: async (page: import('@playwright/test').Page) => {
+        await page.locator('a[data-bs-target="#addOrderItemType"]').click();
+      },
+      addButton: '#searchOrderItemTypeList button',
+    },
+    {
+      label: '商品',
+      openModal: async (page: import('@playwright/test').Page) => {
+        await page.locator('#orderItem a.add').click();
+        await page.locator('#admin_search_product_id').fill('チェリーアイスサンド');
+        await page.locator('#searchProductModalButton').click();
+      },
+      addButton: '#searchProductModalList table button',
+    },
+  ]) {
+    test(`order_受注登録 ${label}の追加ボタンを連打しても明細は 1 行だけ増える`, async ({ page }) => {
+      await page.goto(`/${adminRoute}/order/new`);
+      await page.waitForLoadState('load');
+      const rows = page.locator('#table-form-field > tbody > tr');
+      await expect(rows).toHaveCount(0);
+
+      await openModal(page);
+      const button = page.locator(addButton).first();
+      await expect(button).toBeVisible();
+
+      // 1 回目の送信で画面が切り替わる前に 2 回目を押すため, 続けてクリックする
+      await Promise.all([
+        page.waitForEvent('load'),
+        button.evaluate((el: HTMLButtonElement) => {
+          el.click();
+          el.click();
+        }),
+      ]);
+      await expect(rows).toHaveCount(1);
+    });
+  }
+
+  test('order_受注編集 明細を追加したときもポイント明細の金額が利用ポイントに合わせて更新される', async ({ page }) => {
+    // 会員の受注 (フィクスチャ) に, ポイント明細を持たせる
+    await goOrderList(page);
+    await searchOrder(page, '受注メモ確認用');
+    await page.locator('#search_result tbody tr:first-child a.action-edit').click();
+    await page.waitForLoadState('load');
+    await page.locator('#order_use_point').fill('1');
+    await page.locator('#form1 button[value="register"]').click();
+    await expect(page.locator('.alert-success').first()).toContainText('保存しました');
+    const pointPrice = page.locator('.pointPrice');
+    await expect(pointPrice).toHaveCount(1);
+    const pointPriceName = await pointPrice.getAttribute('name');
+
+    // 利用ポイントを変えてから明細を追加すると, 送信内容のポイント明細も変わる
+    await page.locator('#order_use_point').fill('2');
+    await page.locator('a[data-bs-target="#addOrderItemType"]').click();
+    const button = page.locator('#searchOrderItemTypeList button').first();
+    await expect(button).toBeVisible();
+    const [request] = await Promise.all([
+      page.waitForRequest((req) => req.isNavigationRequest() && req.method() === 'POST'),
+      button.click(),
+    ]);
+    const posted = new URLSearchParams(request.postData() ?? '');
+    expect(Number(posted.get(pointPriceName!))).toBe(-2);
+  });
+
+  test('order_受注編集 計算結果の更新ボタンが無効でも明細を削除できる', async ({ page }) => {
+    await page.goto(`/${adminRoute}/order/new`);
+    await page.waitForLoadState('load');
+    const rows = page.locator('#table-form-field > tbody > tr');
+    await page.locator('a[data-bs-target="#addOrderItemType"]').click();
+    await page.locator('#searchOrderItemTypeList button').first().click();
+    await expect(rows).toHaveCount(1);
+    await page.waitForLoadState('load');
+
+    // 購入処理中・決済処理中の受注と同じく, ボタンを無効にする
+    await page.locator('#calculate').evaluate((el: HTMLButtonElement) => { el.disabled = true; });
+
+    await rows.first().locator('a[data-bs-target^="#delete_"]').click();
+    const deleteButton = page.locator('.modal.show a.delete');
+    await expect(deleteButton).toBeVisible();
+    await Promise.all([
+      page.waitForRequest((req) => req.isNavigationRequest() && req.method() === 'POST'),
+      deleteButton.click(),
+    ]);
+    await page.waitForLoadState('load');
+    await expect(rows).toHaveCount(0);
+    expect(new URL(page.url()).hash).toBe('#order-product');
+  });
+
+  test('order_受注登録 商品検索がエラーになったら検索結果に表示せず通知する', async ({ page }) => {
+    await page.goto(`/${adminRoute}/order/new`);
+    await page.waitForLoadState('load');
+    await page.route('**/order/search/product', (route) => route.fulfill({
+      status: 500,
+      contentType: 'text/html',
+      body: '<p>error page</p>',
+    }));
+
+    await page.locator('#orderItem a.add').click();
+    await expect(page.locator('#searchProductModalButton')).toBeVisible();
+    const dialogPromise = page.waitForEvent('dialog');
+    const clickPromise = page.locator('#searchProductModalButton').click();
+    const dialog = await dialogPromise;
+    expect(dialog.message()).toBe('search product failed.');
+    await dialog.accept();
+    await clickPromise;
+    await expect(page.locator('#searchProductModalList')).toBeEmpty();
+  });
 });

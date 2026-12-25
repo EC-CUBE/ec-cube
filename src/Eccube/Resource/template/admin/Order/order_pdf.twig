@@ -38,13 +38,12 @@ file that was distributed with this source code.
 
 {% block javascript %}
     <script type="text/javascript">
-        $(function() {
-            var close = $('#windowclose');
-
-            $('.btn-ec-regular').on('click', function() {
-                window.open('about:blank', '_self').close();
+        document.addEventListener('DOMContentLoaded', function() {
+            document.querySelectorAll('.btn-ec-regular').forEach(function(btn) {
+                btn.addEventListener('click', function() {
+                    window.open('about:blank', '_self').close();
+                });
             });
-
         });
 
         Ladda.bind('button[type="submit"]', {timeout: 3000});

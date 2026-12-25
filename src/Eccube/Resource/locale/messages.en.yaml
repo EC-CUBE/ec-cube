@@ -1632,6 +1632,7 @@ admin.store.plugin.already.enabled: "%plugin_name% has already been enabled."
 admin.store.plugin.disable.complete: "%plugin_name% is disabled."
 admin.store.plugin.already.disabled: "%plugin_name% has already been disabled."
 admin.store.plugin.uninstall.complete: The plugin has been deleted.
+admin.store.plugin.uninstall.maintenance_release_failed: The plugin has been deleted, but maintenance mode could not be turned off. Please turn it off from Contents > Maintenances.
 admin.store.plugin.update.complete: "%plugin_name% has been updated."
 admin.store.plugin.update.failed: "Failed to update %plugin_name% ."
 admin.store.plugin.mkdir.error: "Failed to creat a directory %dir_name%."

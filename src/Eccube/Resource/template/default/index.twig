@@ -14,8 +14,12 @@ file that was distributed with this source code.
 
 {% block stylesheet %}
     <style>
-        .slick-slider {
+        .main_visual {
+            /* .slick-dots を画像の下に絶対配置する基準と, その分の余白 */
+            position: relative;
             margin-bottom: 30px;
+            /* 横方向のスワイプをスクロールではなくスライドの切り替えに使う */
+            touch-action: pan-y;
         }
 
         .slick-dots {
@@ -87,18 +91,144 @@ file that was distributed with this source code.
             width: 0;
             height: 0;
         }
+
+        .main_visual .item {
+            display: none;
+        }
+
+        .main_visual .item.is-active {
+            display: block;
+        }
     </style>
 {% endblock %}
 
 {% block javascript %}
     <script>
-        $(function() {
-            $('.main_visual').slick({
-                dots: true,
-                arrows: false,
-                autoplay: true,
-                speed: 300
+        document.addEventListener('DOMContentLoaded', function() {
+            var root = document.querySelector('.main_visual');
+            if (!root) {
+                return;
+            }
+            var slides = root.querySelectorAll('.item');
+            if (slides.length === 0) {
+                return;
+            }
+            slides[0].classList.add('is-active');
+            if (slides.length === 1) {
+                return;
+            }
+
+            var dots = document.createElement('ul');
+            dots.className = 'slick-dots';
+            slides.forEach(function(_, i) {
+                var li = document.createElement('li');
+                if (i === 0) {
+                    li.classList.add('slick-active');
+                }
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.setAttribute('aria-label', String(i + 1));
+                btn.addEventListener('click', function() {
+                    go(i);
+                });
+                li.appendChild(btn);
+                dots.appendChild(li);
             });
+            root.appendChild(dots);
+
+            var current = 0;
+            function go(newIdx) {
+                slides[current].classList.remove('is-active');
+                dots.children[current].classList.remove('slick-active');
+                current = newIdx;
+                slides[current].classList.add('is-active');
+                dots.children[current].classList.add('slick-active');
+                restartTimer();
+            }
+
+            // 自動再生. 旧 Slick の既定 (pauseOnHover, pauseOnFocus) と同じく, 画像にマウスを載せている間と
+            // スライダー内にフォーカスがある間は止める. スワイプの途中と, タブが非表示の間も止める.
+            // 止める理由は同時に複数成り立つため, 状態が変わるたびに restartTimer() で判定し直す
+            var SLIDE_INTERVAL = 3000;
+            var timer = null;
+            var hovered = false;
+            var focused = false;
+            var startX = null;
+            function restartTimer() {
+                clearInterval(timer);
+                if (hovered || focused || startX !== null || document.hidden) return;
+                timer = setInterval(function() {
+                    go((current + 1) % slides.length);
+                }, SLIDE_INTERVAL);
+            }
+            restartTimer();
+
+            document.addEventListener('visibilitychange', restartTimer);
+
+            // タッチには「載せている」状態が無いため除く. ドットの上は旧 Slick の既定 (pauseOnDotsHover: false) と同じく止めない
+            function setHovered(value) {
+                if (hovered === value) return;
+                hovered = value;
+                restartTimer();
+            }
+            root.addEventListener('pointerover', function(e) {
+                setHovered(e.pointerType !== 'touch' && !dots.contains(e.target));
+            });
+            root.addEventListener('pointerleave', function() {
+                setHovered(false);
+            });
+
+            root.addEventListener('focusin', function() {
+                focused = true;
+                restartTimer();
+            });
+            root.addEventListener('focusout', function(e) {
+                focused = root.contains(e.relatedTarget);
+                restartTimer();
+            });
+
+            // タッチ操作の横スワイプで前後のスライドへ切り替える.
+            // 旧 Slick の既定 (touchThreshold: 5) と同じく, 幅の 1/5 を超えたら切り替え, 端では反対側へ回り込む.
+            // 2 本目以降の指 (isPrimary が false) は, 1 本目との距離を移動量と取り違えるため扱わない
+            var swiped = false;
+            root.addEventListener('pointerdown', function(e) {
+                swiped = false;
+                if (e.pointerType === 'mouse' || !e.isPrimary) return;
+                startX = e.clientX;
+                restartTimer();
+            });
+            root.addEventListener('pointerup', function(e) {
+                if (startX === null || !e.isPrimary) return;
+                var dx = e.clientX - startX;
+                startX = null;
+                swiped = Math.abs(dx) > 10;
+                if (Math.abs(dx) <= root.clientWidth / 5) {
+                    restartTimer();
+                    return;
+                }
+                var length = slides.length;
+                go(dx < 0 ? (current + 1) % length : (current - 1 + length) % length);
+            });
+            // 縦スクロールなどでブラウザに操作が移ったときと, ペンが押したまま外へ出たときは, 切り替えずに終える
+            ['pointercancel', 'pointerleave'].forEach(function(type) {
+                root.addEventListener(type, function(e) {
+                    if (startX === null || !e.isPrimary) return;
+                    startX = null;
+                    restartTimer();
+                });
+            });
+            // ペンの操作では, 画像やリンクのネイティブのドラッグが始まると pointerup が届かず, 離したときには click も発生する.
+            // 旧 Slick と同じく, 操作の間はドラッグを始めさせず, 10px を超えて動かした後の click ではリンクを開かない
+            root.addEventListener('dragstart', function(e) {
+                if (startX !== null) e.preventDefault();
+            });
+            root.addEventListener('click', function(e) {
+                // detail が 0 の click はキーボード操作によるもの
+                if (!swiped || e.detail === 0) return;
+                swiped = false;
+                e.preventDefault();
+                e.stopPropagation();
+            }, true);
         });
     </script>
 {% endblock javascript %}
@@ -106,9 +236,9 @@ file that was distributed with this source code.
 {% block main %}
     <div class="ec-sliderRole">
         <div class="main_visual">
-            <div class="item slick-slide"><img src="{{ asset('assets/img/top/img_hero_pc01.jpg') }}"></div>
-            <div class="item slick-slide"><img src="{{ asset('assets/img/top/img_hero_pc02.jpg') }}"></div>
-            <div class="item slick-slide"><img src="{{ asset('assets/img/top/img_hero_pc03.jpg') }}"></div>
+            <div class="item"><img src="{{ asset('assets/img/top/img_hero_pc01.jpg') }}"></div>
+            <div class="item"><img src="{{ asset('assets/img/top/img_hero_pc02.jpg') }}"></div>
+            <div class="item"><img src="{{ asset('assets/img/top/img_hero_pc03.jpg') }}"></div>
         </div>
     </div>
 {% endblock %}

@@ -129,6 +129,37 @@ test.describe.serial('File management', () => {
     await expect(page.locator('#fileList table > tbody')).not.toContainText('upload.txt');
   });
 
+  test('copy file path', async ({ page }) => {
+    await page.goto(`/${adminRoute}/content/file_manager`);
+    await page.waitForLoadState('load');
+    await page.locator('#form_file').setInputFiles({
+      name: 'copy_path.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('copy path'),
+    });
+    await page.locator('#upload_box__file a.action-upload').click();
+    const row = page.locator('#fileList table > tbody > tr', { hasText: 'copy_path.txt' });
+    await expect(row).toBeVisible();
+
+    // 更新日時の代わりに, ファイルのパスの入力欄が表示される
+    const pathInput = row.locator('.copy-file-path input');
+    await expect(pathInput).toBeHidden();
+    await row.locator('.action-copy').click();
+    await expect(pathInput).toBeVisible();
+    await expect(pathInput).toBeFocused();
+    await expect(pathInput).toHaveValue(/user_data\/copy_path\.txt$/);
+    await expect(row.locator('.updated')).toBeHidden();
+
+    // もう一度押すと元に戻る
+    await row.locator('.action-copy').click();
+    await expect(pathInput).toBeHidden();
+    await expect(row.locator('.updated')).toBeVisible();
+
+    await row.locator('a.action-delete').click();
+    await page.locator('.modal.show a.btn-ec-delete').first().click();
+    await expect(row).toHaveCount(0);
+  });
+
   test('create and delete folder', async ({ page }) => {
     await page.goto(`/${adminRoute}/content/file_manager`);
     await page.waitForLoadState('load');
@@ -161,6 +192,42 @@ test.describe.serial('File management', () => {
 
     // Verify folder is gone
     await expect(page.locator('#fileList table > tbody')).not.toContainText('testfolder1');
+  });
+
+  test('directory tree shows a folder only under its parent', async ({ page }) => {
+    // 名前が前方一致するフォルダ (tree と tree2) を並べ, 後者にだけ子フォルダを作る
+    const prefix = `tree${Date.now()}`;
+    const rootUrl = `/${adminRoute}/content/file_manager`;
+    const folderUrl = `${rootUrl}?tree_select_file=/${prefix}2`;
+    const rows = page.locator('#fileList table > tbody > tr');
+    const rowOf = (name: string) => rows.filter({ has: page.getByRole('link', { name, exact: true }) });
+    const createFolder = async (url: string, name: string) => {
+      await page.goto(url);
+      await page.locator('#form_create_file').fill(name);
+      await page.locator('#form1 a.action-create').click();
+      await expect(rowOf(name)).toBeVisible();
+    };
+    const deleteFolder = async (url: string, name: string) => {
+      await page.goto(url);
+      await rowOf(name).locator('a.action-delete').click();
+      await page.locator('.modal.show a.btn-ec-delete').click();
+      await expect(rowOf(name)).toHaveCount(0);
+    };
+
+    await createFolder(rootUrl, prefix);
+    await createFolder(rootUrl, `${prefix}2`);
+    await createFolder(folderUrl, `${prefix}img`);
+
+    const tree = page.locator('#directory_userdata');
+    const nodeOf = (name: string) => tree.locator('li', { has: page.locator(`:scope > a:text-is("${name}")`) });
+    await expect(nodeOf(prefix)).toHaveCount(1);
+    await expect(nodeOf(`${prefix}img`)).toHaveCount(1);
+    await expect(nodeOf(`${prefix}2`).locator(':scope > ul > li > a')).toHaveText([`${prefix}img`]);
+    await expect(nodeOf(prefix).locator(':scope > ul')).toHaveCount(0);
+
+    await deleteFolder(folderUrl, `${prefix}img`);
+    await deleteFolder(rootUrl, `${prefix}2`);
+    await deleteFolder(rootUrl, prefix);
   });
 
   test('reject php file upload', async ({ page }) => {

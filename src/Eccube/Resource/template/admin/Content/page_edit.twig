@@ -54,9 +54,15 @@ file that was distributed with this source code.
             editor.resize();
         }).observe(document.getElementById('editor'));
 
-        $('#content_page_form').on('submit', function(elem) {
-            $('#main_edit_tpl_data').val(editor.getValue());
-        });
+        var pageForm = document.getElementById('content_page_form');
+        if (pageForm) {
+            pageForm.addEventListener('submit', function() {
+                var hidden = document.getElementById('main_edit_tpl_data');
+                if (hidden) {
+                    hidden.value = editor.getValue();
+                }
+            });
+        }
     </script>
 {% endblock %}
 
