@@ -142,4 +142,23 @@ final class OrderItemTypeTest extends AbstractTypeTestCase
         yield 'delivery_fee' => [\Eccube\Entity\Master\OrderItemType::DELIVERY_FEE, '10000'];
         yield 'charge' => [\Eccube\Entity\Master\OrderItemType::CHARGE, '10000'];
     }
+
+    #[DataProvider(methodName: 'taxRateProvider')]
+    public function testTaxRateRange(string $taxRate, bool $expected): void
+    {
+        $this->formData['tax_rate'] = $taxRate;
+
+        $this->form->submit($this->formData);
+        $this->assertSame($expected, $this->form->isValid());
+    }
+
+    /**
+     * @return \Iterator<string, array{string, bool}>
+     */
+    public static function taxRateProvider(): \Iterator
+    {
+        yield '下限' => ['0', true];
+        yield '上限' => ['100', true];
+        yield '上限を超える' => ['101', false];
+    }
 }
