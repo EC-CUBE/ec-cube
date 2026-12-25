@@ -52,7 +52,7 @@ final readonly class GetCustomerOrdersTool
      */
     #[McpTool(
         name: 'get_customer_orders',
-        description: 'EC-CUBE の指定会員の購入履歴 (注文一覧) を取得する。 読み取り専用。 必要 scope: mcp:customer:read。',
+        description: 'EC-CUBE の指定会員の購入履歴 (注文一覧) を取得する。 読み取り専用。 必要 scope: mcp:customer:read。 氏名・メール等の PII を含み得る。 注文明細・配送先は含まれない。 会員が存在しない場合は customer_id が null で items は空。',
     )]
     public function get(int $customerId, int $limit = 10, int $offset = 0): array
     {
