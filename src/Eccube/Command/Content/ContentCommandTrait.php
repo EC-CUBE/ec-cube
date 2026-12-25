@@ -264,8 +264,13 @@ trait ContentCommandTrait
     protected function renderResult(SymfonyStyle $io, OutputInterface $output, string $format, ContentResult $result, bool $dryRun): void
     {
         if ('json' === $format) {
+            $data = ['dry_run' => $dryRun] + $result->toArray();
+            if ($dryRun) {
+                // ファイルを書き出さないため, 再構築の要否は判定できない
+                unset($data['container_rebuild_required']);
+            }
             $output->writeln((string) json_encode(
-                ['dry_run' => $dryRun] + $result->toArray(),
+                $data,
                 JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
             ));
 

@@ -359,6 +359,11 @@ final class PageCommandTest extends EccubeTestCase
                 $this->assertStringContainsString('eccube:cache:build', $tester->getErrorOutput(), $case.': 案内は標準エラー出力へ書く');
             }
 
+            // dry-run は書き出さず要否を判定できないため, 要否を出力しない
+            $tester = $this->apply(['--route' => $this->route, '--body' => 'dry-run', '--format' => 'json', '--dry-run' => true]);
+            $this->assertSame(0, $tester->getStatusCode());
+            $this->assertArrayNotHasKey('container_rebuild_required', json_decode($tester->getDisplay(), true));
+
             // コンテナを作り直した後の状態
             $this->registerTwigNamespacePath($code, $namespaceDir);
             $tester = $this->apply(['--route' => $this->route, '--body' => 'registered', '--format' => 'json']);

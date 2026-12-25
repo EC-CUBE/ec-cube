@@ -202,7 +202,9 @@ bin/console eccube:keystore:generate      # 未生成の鍵だけを作る（冪
 ユーザーが作成したページは対象外）を保存したとき、上書き用の `app/template/plugin/{code}` がまだ twig に
 登録されていない場合も同じく `3` を返す（登録はコンテナのコンパイル時に決まるため。`--no-cache-clear` を付けても、
 内容が変わらず `unchanged` でも、登録されるまで返す）。`eccube:contents:import` も、取り込んだページが
-この状態なら `3` を返す。案内は標準エラー出力へ書き、`--format=json` では要否を `container_rebuild_required` で返す。
+この状態なら `3` を返す（`--continue-on-error` で他の項目が失敗した場合は、終了コード `1` のまま案内する）。
+案内は標準エラー出力へ書き、`--format=json` では要否を `container_rebuild_required` で返す
+（`--dry-run` ではファイルを書き出さず判定できないため出力しない）。
 
 `html/` はドキュメントルートのため、`eccube:user-data:put` は管理画面のファイル管理と同じ
 ファイル名・拡張子の検証（`eccube_file_uploadable_extensions`）を通す。`.php` 等は配置できない。

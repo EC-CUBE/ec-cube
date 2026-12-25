@@ -120,7 +120,7 @@ final class ContentsImportCommand extends Command
                 'dry_run' => $dryRun,
                 'dir' => $dir,
                 'warnings' => $warnings,
-                'results' => array_map(static fn (ContentsImportResult $r): array => $r->toArray(), $results),
+                'results' => array_map(static fn (ContentsImportResult $r): array => self::resultToArray($r, $dryRun), $results),
             ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
 
             return $this->exitCode($results, $dryRun, $input, $io, true);
@@ -159,10 +159,19 @@ final class ContentsImportCommand extends Command
      */
     private function exitCode(array $results, bool $dryRun, InputInterface $input, SymfonyStyle $io, bool $quiet): int
     {
+        $rebuildRequired = array_filter(
+            $results,
+            static fn (ContentsImportResult $r): bool => $r->containerRebuildRequired
+        );
+
         $errors = array_filter($results, static fn (ContentsImportResult $r): bool => $r->isError());
         if ([] !== $errors) {
             if (!$quiet) {
                 $io->error(sprintf('%d 件を取り込めませんでした.', count($errors)));
+            }
+            // --continue-on-error では取り込めた項目は元に戻らないため, 失敗と併せて再構築も案内する
+            if ([] !== $rebuildRequired) {
+                $this->reportContainerRebuildRequired($io);
             }
 
             return 1;
@@ -190,10 +199,6 @@ final class ContentsImportCommand extends Command
             || $input->getOption('no-cache-clear')
             || $this->clearContentCache($io);
 
-        $rebuildRequired = array_filter(
-            $results,
-            static fn (ContentsImportResult $r): bool => $r->containerRebuildRequired
-        );
         if ([] !== $rebuildRequired) {
             $this->reportContainerRebuildRequired($io);
 
@@ -201,5 +206,20 @@ final class ContentsImportCommand extends Command
         }
 
         return $cleared ? 0 : self::EXIT_MANUAL_ACTION_REQUIRED;
+    }
+
+    /**
+     * dry-run ではファイルを書き出さず再構築の要否を判定できないため, container_rebuild_required を出力しない.
+     *
+     * @return array<string, string|bool|null>
+     */
+    private static function resultToArray(ContentsImportResult $result, bool $dryRun): array
+    {
+        $data = $result->toArray();
+        if ($dryRun) {
+            unset($data['container_rebuild_required']);
+        }
+
+        return $data;
     }
 }

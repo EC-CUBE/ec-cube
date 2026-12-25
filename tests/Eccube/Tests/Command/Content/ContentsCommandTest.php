@@ -251,6 +251,22 @@ final class ContentsCommandTest extends EccubeTestCase
             $this->assertTrue($rows[0]['container_rebuild_required']);
             $this->assertStringContainsString('eccube:cache:build', $tester->getErrorOutput());
 
+            // dry-run は書き出さず要否を判定できないため, 要否を出力しない
+            $tester = new CommandTester($this->createImportCommandWithEnabledPlugins($code));
+            $tester->execute(['--from' => $this->dir, '--only' => 'pages', '--format' => 'json', '--dry-run' => true]);
+            $this->assertSame(0, $tester->getStatusCode());
+            foreach (json_decode($tester->getDisplay(), true)['results'] as $row) {
+                $this->assertArrayNotHasKey('container_rebuild_required', $row);
+            }
+
+            // --continue-on-error で他の項目が失敗しても, 取り込めたページの再構築は案内する
+            $this->appendPage(['route' => '../../evil', 'name' => '不正', 'file_name' => '../../evil']);
+            $tester = new CommandTester($this->createImportCommandWithEnabledPlugins($code));
+            $tester->execute(['--from' => $this->dir, '--only' => 'pages', '--continue-on-error' => true]);
+            $this->assertSame(1, $tester->getStatusCode(), $tester->getDisplay());
+            $this->assertStringContainsString('eccube:cache:build', $tester->getDisplay());
+            $this->removeRow('pages', 'route', '../../evil');
+
             // コンテナを作り直した後の状態
             $this->registerTwigNamespacePath($code, $namespaceDir);
             $tester = new CommandTester($this->createImportCommandWithEnabledPlugins($code));
