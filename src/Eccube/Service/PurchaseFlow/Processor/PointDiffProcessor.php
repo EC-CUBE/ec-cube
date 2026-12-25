@@ -49,9 +49,12 @@ class PointDiffProcessor extends ItemHolderValidator implements PurchaseProcesso
 
         $diffUsePoint = $this->getDiffOfUsePoint($itemHolder, $context);
 
+        // 取消し・返品から戻すときに減算されるのは, 編集前との差ではなく編集後の全額
+        $newUsePoint = $this->isReactivated($itemHolder, $context) ? $itemHolder->getUsePoint() : $diffUsePoint;
+
         // 所有ポイント < 新規利用ポイント
         $Customer = $itemHolder->getCustomer();
-        if ($diffUsePoint > 0 && $Customer->getPoint() < $diffUsePoint) {
+        if ($diffUsePoint > 0 && $Customer->getPoint() < $newUsePoint) {
             $this->throwInvalidItemException('purchase_flow.over_customer_point');
         }
     }
@@ -65,7 +68,7 @@ class PointDiffProcessor extends ItemHolderValidator implements PurchaseProcesso
     #[\Override]
     public function prepare(ItemHolderInterface $itemHolder, PurchaseContext $context): void
     {
-        if (!$this->supports($itemHolder, $context)) {
+        if (!$this->supports($itemHolder, $context) || $this->isReactivated($itemHolder, $context)) {
             return;
         }
 
@@ -90,7 +93,7 @@ class PointDiffProcessor extends ItemHolderValidator implements PurchaseProcesso
     #[\Override]
     public function rollback(ItemHolderInterface $itemHolder, PurchaseContext $context): void
     {
-        if (!$this->supports($itemHolder, $context)) {
+        if (!$this->supports($itemHolder, $context) || $this->isReactivated($itemHolder, $context)) {
             return;
         }
 
@@ -145,6 +148,23 @@ class PointDiffProcessor extends ItemHolderValidator implements PurchaseProcesso
         return $OriginHolder instanceof Order
             && $OriginHolder->getOrderStatus()
             && $this->isPointUsed($OriginHolder->getOrderStatus());
+    }
+
+    /**
+     * 注文取消し・返品から, 利用ポイントを減算する受注ステータスへ戻す編集かどうかを返す.
+     *
+     * このとき編集前の利用ポイントは返還済みで, 編集後の全額が OrderStateMachine で減算される.
+     * ここで編集前との差を減算すると, 二重に減算される.
+     */
+    private function isReactivated(ItemHolderInterface $itemHolder, PurchaseContext $context): bool
+    {
+        $OriginHolder = $context->getOriginHolder();
+
+        return $itemHolder instanceof Order
+            && $this->isPointUsed($itemHolder->getOrderStatus())
+            && $OriginHolder instanceof Order
+            && $OriginHolder->getOrderStatus()
+            && in_array($OriginHolder->getOrderStatus()->getId(), [OrderStatus::CANCEL, OrderStatus::RETURNED]);
     }
 
     /**

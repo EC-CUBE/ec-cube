@@ -349,4 +349,64 @@ final class PointDiffProcessorTest extends EccubeTestCase
         yield '返品・減らす' => [OrderStatus::DELIVERED, OrderStatus::RETURNED, '0', '110'];
         yield '返品・所有ポイントを超える' => [OrderStatus::DELIVERED, OrderStatus::RETURNED, '1000', null];
     }
+
+    /**
+     * 利用ポイントの変更と同時に, 注文取消し・返品から元のステータスへ戻した場合.
+     *
+     * ステータスの変更時に編集後の利用ポイントの全額が減算されるため, 編集前との差を重ねて減算しないこと.
+     *
+     * @param int $afterStatusId 編集後の受注ステータス
+     * @param string $afterUsePoint 編集後の利用ポイント (編集前は 10)
+     * @param string|null $expected 期待する会員のポイント (編集前は 100). null の場合はエラー
+     *
+     * @throws PurchaseException
+     */
+    #[DataProvider(methodName: 'usePointWithReactivatedStatusProvider')]
+    public function testUsePointWithReactivatedStatus(int $beforeStatusId, int $afterStatusId, string $afterUsePoint, ?string $expected): void
+    {
+        $Customer = new Customer();
+        $Customer->setPoint('100');
+
+        $BeforeOrder = new Order();
+        $BeforeOrder->setOrderStatus($this->OrderStatusRepository->find($beforeStatusId));
+        $BeforeOrder->setCustomer($Customer);
+        $BeforeOrder->setUsePoint('10');
+
+        $AfterOrder = new Order();
+        $AfterOrder->setOrderStatus($this->OrderStatusRepository->find($afterStatusId));
+        $AfterOrder->setCustomer($Customer);
+        $AfterOrder->setUsePoint($afterUsePoint);
+
+        $purchaseFlow = new PurchaseFlow();
+        $purchaseFlow->addItemHolderValidator($this->processor);
+        $purchaseFlow->addPurchaseProcessor($this->processor);
+
+        $context = new PurchaseContext($BeforeOrder, $Customer);
+        $result = $purchaseFlow->validate($AfterOrder, $context);
+        $this->assertSame(null === $expected, $result->hasError());
+        if (null === $expected) {
+            return;
+        }
+
+        $purchaseFlow->prepare($AfterOrder, $context);
+        $purchaseFlow->commit($AfterOrder, $context);
+        // OrderStateMachine::commitUsePoint() と同じ処理
+        $this->pointProcessor->prepare($AfterOrder, new PurchaseContext());
+
+        $this->assertSame($expected, $Customer->getPoint());
+    }
+
+    /**
+     * @return \Iterator<string, array{int, int, string, string|null}>
+     */
+    public static function usePointWithReactivatedStatusProvider(): \Iterator
+    {
+        yield '取消しから戻す・変更なし' => [OrderStatus::CANCEL, OrderStatus::IN_PROGRESS, '10', '90'];
+        yield '取消しから戻す・増やす' => [OrderStatus::CANCEL, OrderStatus::IN_PROGRESS, '60', '40'];
+        yield '取消しから戻す・減らす' => [OrderStatus::CANCEL, OrderStatus::IN_PROGRESS, '0', '100'];
+        // 編集前との差 (95) は所有ポイントに収まるが, 減算されるのは全額 (105)
+        yield '取消しから戻す・全額が所有ポイントを超える' => [OrderStatus::CANCEL, OrderStatus::IN_PROGRESS, '105', null];
+        yield '返品から戻す・増やす' => [OrderStatus::RETURNED, OrderStatus::DELIVERED, '60', '40'];
+        yield '返品から戻す・減らす' => [OrderStatus::RETURNED, OrderStatus::DELIVERED, '0', '100'];
+    }
 }
