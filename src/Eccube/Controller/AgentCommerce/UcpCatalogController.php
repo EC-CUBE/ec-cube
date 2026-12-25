@@ -22,6 +22,7 @@ use Eccube\Service\AgentCommerce\Catalog\CatalogMapper;
 use Eccube\Service\AgentCommerce\Catalog\ProductReferenceResolverInterface;
 use Eccube\Service\AgentCommerce\Catalog\Ucp\UcpCatalogCache;
 use Eccube\Service\AgentCommerce\Catalog\Ucp\UcpCatalogResponseBuilder;
+use Eccube\Util\StringUtil;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -281,9 +282,8 @@ class UcpCatalogController extends AbstractController
             ->setMaxResults($limit);
 
         if ($query !== null && trim($query) !== '') {
-            $escaped = str_replace(['%', '_'], ['\\%', '\\_'], trim($query));
-            $qb->andWhere('p.name LIKE :keyword')
-                ->setParameter('keyword', '%'.$escaped.'%');
+            $qb->andWhere("p.name LIKE :keyword ESCAPE '!'")
+                ->setParameter('keyword', '%'.StringUtil::escapeLike(trim($query)).'%');
         }
 
         /** @var Product[] $result */

@@ -273,6 +273,18 @@ class StringUtil
     }
 
     /**
+     * LIKE 検索のキーワードに含まれるワイルドカードをエスケープする.
+     *
+     * DQL 側では LIKE :keyword ESCAPE '!' のように, エスケープ文字を必ず明示すること.
+     * バックスラッシュは, ESCAPE 句を省いたときの扱いが DB ごとに違い, 明示しても PHP 8.3 以前の PDO が
+     * 文字列リテラルの終わりを誤認してプレースホルダを見落とすため使わない.
+     */
+    public static function escapeLike(string $value): string
+    {
+        return str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $value);
+    }
+
+    /**
      * envファイルのコンテンツを更新または追加する.
      *
      * @param array<mixed> $replacement

@@ -392,4 +392,48 @@ final class ProductRepositoryGetQueryBuilderBySearchDataAdminTest extends Abstra
         $this->scenario();
         $this->assertCount(0, $this->Results);
     }
+
+    /**
+     * LIKE のワイルドカード (_ と %) を含むキーワードは, その文字そのものとして検索する.
+     */
+    public function testIdWithLikeWildcard(): void
+    {
+        $Products = $this->productRepository->findAll();
+        $Products[0]->setName('foo_bar');
+        $Products[1]->setName('fooXbar');
+        $Products[2]->getProductClasses()->first()->setCode('100%-cotton');
+        $this->entityManager->flush();
+
+        $this->searchData = ['id' => 'foo_bar'];
+        $this->scenario();
+        $this->assertSame([$Products[0]], $this->Results);
+        $this->assertSame(1, $this->countForAdmin());
+
+        $this->searchData = ['id' => '0%-'];
+        $this->scenario();
+        $this->assertSame([$Products[2]], $this->Results);
+        $this->assertSame(1, $this->countForAdmin());
+    }
+
+    /**
+     * 非表示の規格の商品コードは一覧の検索にかからないため, 件数にも含めない.
+     */
+    public function testCountExcludesInvisibleProductClassCode(): void
+    {
+        $Products = $this->productRepository->findAll();
+        $ProductClass = $Products[0]->getProductClasses()->first();
+        $ProductClass->setCode('hidden-code');
+        $ProductClass->setVisible(false);
+        $this->entityManager->flush();
+
+        $this->searchData = ['id' => 'hidden-code'];
+        $this->scenario();
+        $this->assertSame([], $this->Results);
+        $this->assertSame(0, $this->countForAdmin());
+    }
+
+    private function countForAdmin(): int
+    {
+        return $this->productRepository->countBySearchDataForAdmin($this->searchData);
+    }
 }

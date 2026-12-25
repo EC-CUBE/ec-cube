@@ -153,14 +153,14 @@ class ProductRepository extends AbstractRepository
 
         // name
         if (isset($searchData['name']) && StringUtil::isNotBlank($searchData['name'])) {
-            $keywords = preg_split('/[\s　]+/u', str_replace(['%', '_'], ['\\%', '\\_'], $searchData['name']), -1, PREG_SPLIT_NO_EMPTY);
+            $keywords = preg_split('/[\s　]+/u', StringUtil::escapeLike((string) $searchData['name']), -1, PREG_SPLIT_NO_EMPTY);
 
             foreach ($keywords as $index => $keyword) {
                 $key = sprintf('keyword%s', $index);
                 $qb
-                    ->andWhere(sprintf('NORMALIZE(p.name) LIKE NORMALIZE(:%s) OR
-                        NORMALIZE(p.search_word) LIKE NORMALIZE(:%s) OR
-                        EXISTS (SELECT wpc%d FROM \Eccube\Entity\ProductClass wpc%d WHERE p = wpc%d.Product AND NORMALIZE(wpc%d.code) LIKE NORMALIZE(:%s))',
+                    ->andWhere(sprintf('NORMALIZE(p.name) LIKE NORMALIZE(:%s) ESCAPE \'!\' OR
+                        NORMALIZE(p.search_word) LIKE NORMALIZE(:%s) ESCAPE \'!\' OR
+                        EXISTS (SELECT wpc%d FROM \Eccube\Entity\ProductClass wpc%d WHERE p = wpc%d.Product AND NORMALIZE(wpc%d.code) LIKE NORMALIZE(:%s) ESCAPE \'!\')',
                         $key, $key, $index, $index, $index, $index, $key))
                     ->setParameter($key, '%'.$keyword.'%');
             }
@@ -249,9 +249,9 @@ class ProductRepository extends AbstractRepository
                 $id = null;
             }
             $qb
-                ->andWhere('p.id = :id OR p.name LIKE :likeid OR pc.code LIKE :likeid')
+                ->andWhere("p.id = :id OR p.name LIKE :likeid ESCAPE '!' OR pc.code LIKE :likeid ESCAPE '!'")
                 ->setParameter('id', $id)
-                ->setParameter('likeid', '%'.str_replace(['%', '_'], ['\\%', '\\_'], $searchData['id']).'%');
+                ->setParameter('likeid', '%'.StringUtil::escapeLike((string) $searchData['id']).'%');
         }
 
         // code
@@ -410,9 +410,9 @@ class ProductRepository extends AbstractRepository
                 $id = null;
             }
             $qb
-                ->andWhere('p.id = :id OR p.name LIKE :likeid OR EXISTS (SELECT pcc.id FROM \Eccube\Entity\ProductClass pcc WHERE pcc.Product = p AND pcc.code LIKE :likeid)')
+                ->andWhere("p.id = :id OR p.name LIKE :likeid ESCAPE '!' OR EXISTS (SELECT pcc.id FROM \Eccube\Entity\ProductClass pcc WHERE pcc.Product = p AND pcc.visible = true AND pcc.code LIKE :likeid ESCAPE '!')")
                 ->setParameter('id', $id)
-                ->setParameter('likeid', '%'.str_replace(['%', '_'], ['\\%', '\\_'], $searchData['id']).'%');
+                ->setParameter('likeid', '%'.StringUtil::escapeLike((string) $searchData['id']).'%');
         }
 
         // status

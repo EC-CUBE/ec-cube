@@ -374,4 +374,26 @@ final class ProductRepositoryGetQueryBuilderBySearchDataTest extends AbstractPro
         }
         $this->verify();
     }
+
+    /**
+     * LIKE のワイルドカード (_ と %) やエスケープ文字を含むキーワードは, その文字そのものとして検索する.
+     */
+    public function testNameWithLikeWildcard(): void
+    {
+        $Products = $this->productRepository->findAll();
+        $Products[0]->setName('foo_bar');
+        $Products[1]->setName('fooXbar');
+        $Products[2]->setName('100%綿!a\\b');
+        $this->entityManager->flush();
+
+        $this->searchData = ['name' => 'foo_bar'];
+        $this->scenario();
+        $this->assertSame([$Products[0]], $this->Results);
+
+        foreach (['0%', '!a', 'a\\b'] as $name) {
+            $this->searchData = ['name' => $name];
+            $this->scenario();
+            $this->assertSame([$Products[2]], $this->Results, $name);
+        }
+    }
 }
