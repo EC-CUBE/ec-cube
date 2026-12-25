@@ -410,7 +410,7 @@ class ProductRepository extends AbstractRepository
                 $id = null;
             }
             $qb
-                ->andWhere("p.id = :id OR p.name LIKE :likeid ESCAPE '!' OR EXISTS (SELECT pcc.id FROM \Eccube\Entity\ProductClass pcc WHERE pcc.Product = p AND pcc.code LIKE :likeid ESCAPE '!')")
+                ->andWhere("p.id = :id OR p.name LIKE :likeid ESCAPE '!' OR EXISTS (SELECT pcc.id FROM \Eccube\Entity\ProductClass pcc WHERE pcc.Product = p AND pcc.visible = true AND pcc.code LIKE :likeid ESCAPE '!')")
                 ->setParameter('id', $id)
                 ->setParameter('likeid', '%'.StringUtil::escapeLike((string) $searchData['id']).'%');
         }

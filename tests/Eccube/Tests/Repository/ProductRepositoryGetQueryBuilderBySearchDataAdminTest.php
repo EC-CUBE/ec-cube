@@ -415,6 +415,23 @@ final class ProductRepositoryGetQueryBuilderBySearchDataAdminTest extends Abstra
         $this->assertSame(1, $this->countForAdmin());
     }
 
+    /**
+     * 非表示の規格の商品コードは一覧の検索にかからないため, 件数にも含めない.
+     */
+    public function testCountExcludesInvisibleProductClassCode(): void
+    {
+        $Products = $this->productRepository->findAll();
+        $ProductClass = $Products[0]->getProductClasses()->first();
+        $ProductClass->setCode('hidden-code');
+        $ProductClass->setVisible(false);
+        $this->entityManager->flush();
+
+        $this->searchData = ['id' => 'hidden-code'];
+        $this->scenario();
+        $this->assertSame([], $this->Results);
+        $this->assertSame(0, $this->countForAdmin());
+    }
+
     private function countForAdmin(): int
     {
         return $this->productRepository->countBySearchDataForAdmin($this->searchData);
