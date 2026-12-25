@@ -50,6 +50,33 @@ final class FileControllerTest extends AbstractAdminWebTestCase
         $this->assertCount(0, $crawler->filter('.c-contentsArea .fa-level-up-alt'));
     }
 
+    /**
+     * tree_status に user_data からの相対パスを渡すと, そのディレクトリだけが開いた状態で返る.
+     *
+     * 画面側が保持しているのは相対パスのため, 絶対パスで突き合わせると一致せず,
+     * フォルダを移動するたびに展開状態が失われる.
+     */
+    public function testIndexRestoresOpenDirectoriesFromTreeStatus(): void
+    {
+        // 名前が前方一致する兄弟ディレクトリも置き, 巻き込まれて開かないことを確かめる
+        mkdir($this->getUserDataDir().'/tree_status_dir');
+        mkdir($this->getUserDataDir().'/tree_status_dir_sibling');
+
+        $this->client->request(
+            Request::METHOD_GET,
+            $this->generateUrl('admin_content_file'),
+            ['tree_status' => '/|/tree_status_dir']
+        );
+
+        $this->assertTrue($this->client->getResponse()->isSuccessful());
+        $this->assertSame(1, preg_match('/arrTree = (\[.*\]);/', (string) $this->client->getResponse()->getContent(), $matches));
+
+        // arrTree の各要素は [連番, 種別, 相対パス, 階層, 開閉状態]
+        $openByPath = array_column(json_decode($matches[1], true, 512, JSON_THROW_ON_ERROR), 4, 2);
+        $this->assertArrayHasKey('/tree_status_dir_sibling', $openByPath);
+        $this->assertSame(['/', '/tree_status_dir'], array_keys($openByPath, 'true', true));
+    }
+
     public function testView()
     {
         $filepath = $this->getUserDataDir().'/aaa.html';
@@ -477,6 +504,11 @@ final class FileControllerTest extends AbstractAdminWebTestCase
         }
         if (file_exists($this->getUserDataDir().'/create_folder')) {
             rmdir($this->getUserDataDir().'/create_folder');
+        }
+        foreach (['tree_status_dir', 'tree_status_dir_sibling'] as $dir) {
+            if (is_dir($this->getUserDataDir().'/'.$dir)) {
+                rmdir($this->getUserDataDir().'/'.$dir);
+            }
         }
     }
 }
