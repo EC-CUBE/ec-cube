@@ -78,7 +78,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose
 ### 動作確認環境
 
 * Apache 2.4.x (mod_rewrite / mod_ssl 必須)
-* PHP 8.2.x / 8.3.x / 8.4.x / 8.5.x
+* PHP 8.2.x / 8.3.x / 8.4.x / 8.5.x / 8.6.x
 * PostgreSQL 13.x 〜 18.x / MySQL 8.4.x (LTS)
 * ブラウザー：Google Chrome
 
@@ -130,7 +130,7 @@ Key differentiators:
 
 | Component | Technology |
 |-----------|-----------|
-| Language | PHP 8.2 / 8.3 / 8.4 / 8.5 |
+| Language | PHP 8.2 / 8.3 / 8.4 / 8.5 / 8.6 |
 | Framework | Symfony 7.4 |
 | ORM | Doctrine ORM 3.x, DBAL 4.x |
 | Template | Twig 3.x |

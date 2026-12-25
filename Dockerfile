@@ -26,6 +26,7 @@ RUN apt update \
     unzip \
     zlib1g-dev \
     libwebp-dev \
+    libonig-dev \
   && apt upgrade -y ca-certificates \
   && apt clean \
   && rm -rf /var/lib/apt/lists/* \
@@ -43,7 +44,25 @@ RUN docker-php-ext-install -j$(nproc) pgsql pdo_pgsql \
   && docker-php-ext-install -j$(nproc) ${EXT_INSTALL_ARGS} \
   ;
 
-RUN pecl install apcu && echo "extension=apcu.so" > /usr/local/etc/php/conf.d/apc.ini
+# PHP 8.6 以降の公式イメージは pecl / pear と一緒に mbstring の組み込みもやめた (docker-library/php#1654)。
+# 8.5 以前のイメージには組み込み済みのため、読み込まれていない場合だけビルドする。
+RUN php -r 'exit(extension_loaded("mbstring") ? 0 : 1);' \
+  || docker-php-ext-install -j$(nproc) mbstring \
+  ;
+
+# PHP 8.6 以降の公式イメージは pecl / pear を同梱しない (docker-library/php#1654)。
+# 公式ドキュメントの "Other extensions" の手順 (取得 → sha256 検証 → phpize) で全バージョン共通にビルドする。
+# PHP 8.6 でビルドできるのは APCu 5.2.0 以降。
+ARG APCU_VERSION=5.2.0
+ARG APCU_SHA256=3ee4330c8405c30f2befa8af0824d634cd8a08abf0393f999a56d2e44069281b
+RUN curl -fsSL "https://pecl.php.net/get/apcu-${APCU_VERSION}.tgz" -o /tmp/apcu.tgz \
+  && echo "${APCU_SHA256}  /tmp/apcu.tgz" | sha256sum -c - \
+  && mkdir -p /tmp/apcu \
+  && tar -xzf /tmp/apcu.tgz -C /tmp/apcu --strip-components=1 "apcu-${APCU_VERSION}" \
+  && ( cd /tmp/apcu && phpize && ./configure && make -j"$(nproc)" && make install ) \
+  && rm -rf /tmp/apcu /tmp/apcu.tgz \
+  && docker-php-ext-enable apcu \
+  ;
 
 RUN mkdir -p ${APACHE_DOCUMENT_ROOT} \
   && sed -ri -e 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-available/*.conf \

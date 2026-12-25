@@ -14,12 +14,12 @@ jobs:
   e2e-test:
     uses: ./.github/workflows/e2e-test.yml
     with:
-      php-versions: "['8.2', '8.3', '8.4', '8.5']"
+      php-versions: "['8.2', '8.3', '8.4', '8.5', '8.6']"
   plugin-test:
     uses: ./.github/workflows/plugin-test.yml
     with:
-      php-versions: "['8.2', '8.3', '8.4', '8.5']"
+      php-versions: "['8.2', '8.3', '8.4', '8.5', '8.6']"
   e2e-test-throttling:
     uses: ./.github/workflows/e2e-test-throttling.yml
     with:
-      php-versions: "['8.2', '8.3', '8.4', '8.5']"
+      php-versions: "['8.2', '8.3', '8.4', '8.5', '8.6']"

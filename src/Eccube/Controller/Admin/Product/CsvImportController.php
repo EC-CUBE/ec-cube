@@ -1897,22 +1897,25 @@ class CsvImportController extends AbstractCsvImportController
             $fileNo = 1;
             $fileName = StringUtil::random(8);
 
-            $dist = new \SplFileObject($dir.'/'.$fileName.$fileNo.'.csv', 'w');
+            // SplFileObject::fputcsv() は PHP 8.6 で非推奨のため、関数版の fputcsv() で書き出す
+            $dist = fopen($dir.'/'.$fileName.$fileNo.'.csv', 'w');
             $header = $src->current();
             $src->next();
-            $dist->fputcsv($header, ',', '"', '\\');
+            fputcsv($dist, $header, ',', '"', '\\');
 
             $i = 0;
             while ($row = $src->current()) {
-                $dist->fputcsv($row, ',', '"', '\\');
+                fputcsv($dist, $row, ',', '"', '\\');
                 $src->next();
 
                 if (!$src->eof() && ++$i % $this->eccubeConfig['eccube_csv_split_lines'] === 0) {
+                    fclose($dist);
                     $fileNo++;
-                    $dist = new \SplFileObject($dir.'/'.$fileName.$fileNo.'.csv', 'w');
-                    $dist->fputcsv($header, ',', '"', '\\');
+                    $dist = fopen($dir.'/'.$fileName.$fileNo.'.csv', 'w');
+                    fputcsv($dist, $header, ',', '"', '\\');
                 }
             }
+            fclose($dist);
 
             return $this->json(['success' => true, 'file_name' => $fileName, 'max_file_no' => $fileNo]);
         }
