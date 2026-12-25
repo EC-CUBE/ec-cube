@@ -123,16 +123,18 @@ final readonly class PluginDatabaseConnection
 
         /** @var array<string, mixed> $params */
         $params = $this->resolveEnv($builder, $this->params);
+
+        if (array_key_exists('url', $params) && '' === (string) $params['url']) {
+            return null;
+        }
+
+        // 接続しない場合に, 他の設定が参照する環境変数の未設定で失敗しないよう, 空の判定の後に解決する
         /** @var array<string, string> $mappingTypes */
         $mappingTypes = $this->resolveEnv($builder, $this->mappingTypes);
         /** @var array<string, array{class: string}> $types */
         $types = $this->resolveEnv($builder, $this->types);
         /** @var array<string, string> $schemeMap */
         $schemeMap = $this->resolveEnv($builder, $this->schemeMap);
-
-        if (array_key_exists('url', $params) && '' === (string) $params['url']) {
-            return null;
-        }
 
         return (new ConnectionFactory($types, new DsnParser($schemeMap)))
             ->createConnection($params, null, null, $mappingTypes);

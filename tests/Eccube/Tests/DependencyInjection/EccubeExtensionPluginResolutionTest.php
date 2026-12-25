@@ -166,6 +166,23 @@ final class EccubeExtensionPluginResolutionTest extends TestCase
     }
 
     /**
+     * DATABASE_URL が未設定なら接続しないため, types 等が参照する環境変数が未設定でも誤りとして記録しない.
+     */
+    public function testIgnoresUnsetEnvInTypesWithEmptyDatabaseUrl(): void
+    {
+        $container = $this->configurePlugins(
+            [
+                'url' => '%env('.self::ENV_NAME.')%',
+                'types' => ['eccube_test_plugin_resolution_unset' => '%env('.self::ENV_NAME.'_TYPE)%'],
+            ],
+            ['env('.self::ENV_NAME.')' => ''],
+            ['eccubedb' => '%env('.self::ENV_NAME.'_DRIVER)%']
+        );
+
+        $this->assertNull($container->getParameter(EccubeExtension::PLUGIN_RESOLUTION_ERROR_PARAMETER));
+    }
+
+    /**
      * dtb_plugin が無いのはインストール前で, 全プラグイン無効が正しいため記録しない.
      */
     public function testIgnoresMissingPluginTable(): void
