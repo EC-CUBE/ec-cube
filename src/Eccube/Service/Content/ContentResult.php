@@ -80,6 +80,7 @@ final readonly class ContentResult
             'removed_paths' => $this->removedPaths,
             'field_changes' => $this->fieldChanges,
             'file_changes' => array_keys($this->fileChanges),
+            'container_rebuild_required' => $this->containerRebuildRequired,
         ];
     }
 }

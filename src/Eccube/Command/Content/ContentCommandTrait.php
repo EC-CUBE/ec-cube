@@ -181,10 +181,14 @@ trait ContentCommandTrait
      * 権限を分離した構成では build ディレクトリを CLI から削除できないため,
      * その場合は本処理を完了させたうえで手動実行を案内する.
      *
+     * 案内は標準エラー出力へ書く. --format=json の標準出力は結果の JSON だけにする必要があるため.
+     *
      * @return bool すべて削除できた場合 true
      */
     protected function clearContentCache(SymfonyStyle $io): bool
     {
+        $io = $io->getErrorStyle();
+
         // 削除の可否は実行前に判定する. 権限が無い場合, 削除処理は例外にはならず
         // 単に対象が残る (CacheUtil::clearTwigCache / cache:pool:clear).
         $buildDir = rtrim((string) $this->eccubeConfig->get('kernel.build_dir'), '/');
@@ -245,10 +249,13 @@ trait ContentCommandTrait
      * 上書き用ディレクトリが登録される前は, テンプレートのキャッシュを消しても反映されない.
      * コンテナの再構築は build ディレクトリへの書き込みを伴い, 権限を分離した構成では
      * 実行ユーザーによって失敗するため, ここでは実行せず案内にとどめる.
+     *
+     * 案内は標準エラー出力へ書く (clearContentCache() と同じ理由). 要否は JSON の
+     * container_rebuild_required でも受け取れる.
      */
     protected function reportContainerRebuildRequired(SymfonyStyle $io): void
     {
-        $io->warning([
+        $io->getErrorStyle()->warning([
             'テンプレートの上書き用ディレクトリがまだ twig に登録されていないため, コンテナを再構築するまで更新したテンプレートが反映されません.',
             '書き込み権限のあるユーザーで bin/console eccube:cache:build を実行してください.',
         ]);
@@ -257,8 +264,13 @@ trait ContentCommandTrait
     protected function renderResult(SymfonyStyle $io, OutputInterface $output, string $format, ContentResult $result, bool $dryRun): void
     {
         if ('json' === $format) {
+            $data = ['dry_run' => $dryRun] + $result->toArray();
+            if ($dryRun) {
+                // ファイルを書き出さないため, 再構築の要否は判定できない
+                unset($data['container_rebuild_required']);
+            }
             $output->writeln((string) json_encode(
-                ['dry_run' => $dryRun] + $result->toArray(),
+                $data,
                 JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
             ));
 
