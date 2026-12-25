@@ -42,6 +42,6 @@ class CustomerPurchaseInfoProcessor extends AbstractPurchaseProcessor
         $Customer->setLastBuyDate($now);
 
         $Customer->setBuyTimes(bcadd((string) $Customer->getBuyTimes(), '1'));
-        $Customer->setBuyTotal(bcadd((string) $Customer->getBuyTotal(), $target->getTotal()));
+        $Customer->setBuyTotal(bcadd((string) $Customer->getBuyTotal(), $target->getTotal(), 2));
     }
 }

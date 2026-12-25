@@ -108,7 +108,7 @@ class OrderType extends AbstractType
             $Payments = $this->getPayments($Deliveries);
             // @see https://github.com/EC-CUBE/ec-cube/issues/4881
             $charge = $Order->getPayment() ? (string) $Order->getPayment()->getCharge() : '0';
-            $Payments = $this->filterPayments($Payments, bcsub((string) $Order->getPaymentTotal(), $charge));
+            $Payments = $this->filterPayments($Payments, bcsub((string) $Order->getPaymentTotal(), $charge, 2));
 
             $form = $event->getForm();
             $this->addPaymentForm($form, $Payments, $Order->getPayment());
@@ -136,7 +136,7 @@ class OrderType extends AbstractType
             $Payments = $this->getPayments($Deliveries);
             // @see https://github.com/EC-CUBE/ec-cube/issues/4881
             $charge = $Order->getPayment() ? (string) $Order->getPayment()->getCharge() : '0';
-            $Payments = $this->filterPayments($Payments, bcsub((string) $Order->getPaymentTotal(), $charge));
+            $Payments = $this->filterPayments($Payments, bcsub((string) $Order->getPaymentTotal(), $charge, 2));
 
             $form = $event->getForm();
             $this->addPaymentForm($form, $Payments);
@@ -275,11 +275,11 @@ class OrderType extends AbstractType
                 return true;
             }
 
-            if (null !== $min && bccomp(bcadd($total, $charge ?? '0'), $min) < 0) {
+            if (null !== $min && bccomp(bcadd($total, $charge ?? '0', 2), $min, 2) < 0) {
                 return false;
             }
 
-            if (null !== $max && bccomp(bcadd($total, $charge ?? '0'), $max) > 0) {
+            if (null !== $max && bccomp(bcadd($total, $charge ?? '0', 2), $max, 2) > 0) {
                 return false;
             }
 

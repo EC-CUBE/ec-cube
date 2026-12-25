@@ -40,4 +40,23 @@ final class CustomerPurchaseInfoProcessorTest extends EccubeTestCase
         $this->assertGreaterThan($OriginCustomer->getBuyTimes(), $Customer->getBuyTimes());
         $this->assertGreaterThan($OriginCustomer->getBuyTotal(), $Customer->getBuyTotal());
     }
+
+    /**
+     * 小数を含む通貨で, 累計購入金額の小数を切り捨てない.
+     *
+     * @throws PurchaseException
+     */
+    public function testCommitKeepsDecimalBuyTotal(): void
+    {
+        $Customer = $this->createCustomer();
+        $Customer->setBuyTotal('100.25');
+
+        $Order = $this->createOrder($Customer);
+        $Order->setTotal('10.50');
+
+        $processor = new CustomerPurchaseInfoProcessor();
+        $processor->commit($Order, new PurchaseContext(null, $Customer));
+
+        $this->assertSame('110.75', $Customer->getBuyTotal());
+    }
 }

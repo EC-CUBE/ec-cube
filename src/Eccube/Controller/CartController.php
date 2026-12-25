@@ -85,11 +85,11 @@ class CartController extends AbstractController
                 if (!$isDeliveryFree[$Cart->getCartKey()] && $this->baseInfo->getDeliveryFreeAmount() <= $Cart->getTotalPrice()) {
                     $isDeliveryFree[$Cart->getCartKey()] = true;
                 } else {
-                    $least[$Cart->getCartKey()] = bcsub($this->baseInfo->getDeliveryFreeAmount(), (string) $Cart->getTotalPrice(), 0);
+                    $least[$Cart->getCartKey()] = bcsub($this->baseInfo->getDeliveryFreeAmount(), (string) $Cart->getTotalPrice(), 2);
                 }
             }
 
-            $totalPrice = bcadd((string) $totalPrice, (string) $Cart->getTotalPrice(), 0);
+            $totalPrice = bcadd((string) $totalPrice, (string) $Cart->getTotalPrice(), 2);
             $totalQuantity = bcadd($totalQuantity, $Cart->getQuantity(), 0);
         }
 

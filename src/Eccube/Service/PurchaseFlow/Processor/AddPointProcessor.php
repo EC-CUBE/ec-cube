@@ -63,19 +63,14 @@ class AddPointProcessor extends ItemHolderPostValidator
                 $pointRate ??= $basicPointRate;
 
                 // TODO: ポイントは税抜き分しか割引されない、ポイント明細は税抜きのままでいいのか？
-                $point = '0';
-                if ($item->isPoint()) {
-                    $pointCalc = bcmul(bcmul((string) $item->getPrice(), bcdiv($pointRate, '100', 2), 2), $item->getQuantity(), 2);
-                    $point = (string) round((float) $pointCalc);
-                // Only calc point on product
-                } elseif ($item->isProduct()) {
-                    // ポイント = 単価 * ポイント付与率 * 数量
-                    $pointCalc = bcmul(bcmul((string) $item->getPrice(), bcdiv($pointRate, '100', 2), 2), $item->getQuantity(), 2);
-                    $point = (string) round((float) $pointCalc);
-                } elseif ($item->isDiscount()) {
-                    $pointCalc = bcmul(bcmul((string) $item->getPrice(), bcdiv($pointRate, '100', 2), 2), $item->getQuantity(), 2);
-                    $point = (string) round((float) $pointCalc);
+                if (!$item->isPoint() && !$item->isProduct() && !$item->isDiscount()) {
+                    return $carry;
                 }
+
+                // ポイント = round(単価 * ポイント付与率) * 数量
+                // 1 個あたりのポイントを丸めてから数量を掛ける. 数量を掛けてから丸めると, 端数の扱いが 4.3 以前と変わる.
+                $unitPoint = bcround(bcdiv(bcmul((string) $item->getPrice(), $pointRate, 2), '100', 4));
+                $point = bcmul($unitPoint, $item->getQuantity(), 0);
 
                 return bcadd($carry, $point);
             }, '0');

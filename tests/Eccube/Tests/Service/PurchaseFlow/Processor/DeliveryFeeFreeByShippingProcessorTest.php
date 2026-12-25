@@ -98,6 +98,38 @@ final class DeliveryFeeFreeByShippingProcessorTest extends EccubeTestCase
     }
 
     /**
+     * 小数を含む価格で, 明細ごとの小計を切り捨てずに送料無料条件(金額)と比較する.
+     *
+     * @param string $deliveryFreeAmount 送料無料条件(金額)
+     * @param string $expectedFee 期待する送料
+     */
+    #[DataProvider(methodName: 'deliveryFreeAmountDecimalProvider')]
+    #[Group(name: 'decimal')]
+    public function testWithDeliveryFreeAmountDecimalPrice(string $deliveryFreeAmount, string $expectedFee): void
+    {
+        $this->newBaseInfo($deliveryFreeAmount, '0');
+        $processor = new DeliveryFeeFreeByShippingPreprocessor($this->baseInfoRepository);
+
+        $Shipping = $this->newShipping(1);
+        $Order = new Order();
+        $Shipping->setOrder($Order);
+        $Order->addShipping($Shipping);
+        $DeliveryFee = $this->newDeliveryFeeItem('5.50', $Shipping);
+        $Order->addOrderItem($DeliveryFee);
+        // 10.99 * 3 = 32.97
+        $Order->addOrderItem($this->newProductOrderItem('10.99', '3', $Shipping));
+
+        $processor->process($Order, new PurchaseContext());
+        $this->assertSame($expectedFee, $DeliveryFee->getTotalPrice());
+    }
+
+    public static function deliveryFreeAmountDecimalProvider(): \Iterator
+    {
+        yield ['32.97', '0.00'];
+        yield ['32.98', '5.50'];
+    }
+
+    /**
      * 送料無料条件(数量)が設定されている場合
      *
      * @param $quantity int 数量

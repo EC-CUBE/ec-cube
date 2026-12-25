@@ -43,7 +43,7 @@ class CartController extends AbstractController
         }, '0');
         $totalPrice = array_reduce($Carts, function ($total, $Cart) {
             /** @var Cart $Cart */
-            $total = bcadd($total, $Cart->getTotalPrice());
+            $total = bcadd($total, $Cart->getTotalPrice(), 2);
 
             return $total;
         }, '0');

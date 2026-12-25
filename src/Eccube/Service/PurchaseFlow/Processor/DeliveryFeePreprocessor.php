@@ -103,7 +103,7 @@ class DeliveryFeePreprocessor implements ItemHolderPreprocessor
                     if (!$item->isProduct()) {
                         continue;
                     }
-                    $deliveryFeeProduct = bcadd($deliveryFeeProduct, bcmul((string) $item->getProductClass()->getDeliveryFee(), (string) $item->getQuantity(), 0));
+                    $deliveryFeeProduct = bcadd($deliveryFeeProduct, bcmul((string) $item->getProductClass()->getDeliveryFee(), (string) $item->getQuantity(), 2), 2);
                 }
             }
 
@@ -116,7 +116,7 @@ class DeliveryFeePreprocessor implements ItemHolderPreprocessor
 
             $OrderItem = new OrderItem();
             $OrderItem->setProductName($DeliveryFeeType->getName())
-                ->setPrice(bcadd($fee, $deliveryFeeProduct))
+                ->setPrice(bcadd($fee, $deliveryFeeProduct, 2))
                 ->setQuantity('1')
                 ->setOrderItemType($DeliveryFeeType)
                 ->setShipping($Shipping)
