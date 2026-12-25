@@ -27,6 +27,7 @@ use Eccube\Repository\PageLayoutRepository;
 use Eccube\Repository\PageRepository;
 use Eccube\Repository\ProductRepository;
 use Eccube\Util\CacheUtil;
+use Eccube\Util\IdUtil;
 use Symfony\Bridge\Twig\Attribute\Template;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -94,7 +95,7 @@ class LayoutController extends AbstractController
 
     /**
      * @param string|null $id
-     * @param string|null $previewPageId
+     * @param int|string|null $previewPageId
      *
      * @return RedirectResponse|array<string, mixed>
      *
@@ -153,7 +154,7 @@ class LayoutController extends AbstractController
             if ($this->isPreview) {
                 // プレビューする画面を取得
                 try {
-                    $Page = $this->pageRepository->find($previewPageId);
+                    $Page = null !== $previewPageId ? $this->pageRepository->find($previewPageId) : null;
                     if ($Page === null) {
                         throw new NoResultException();
                     }
@@ -196,7 +197,7 @@ class LayoutController extends AbstractController
             throw new BadRequestHttpException();
         }
 
-        $id = $request->get('id');
+        $id = IdUtil::toId($request->get('id'));
 
         if (is_null($id)) {
             throw new BadRequestHttpException();
@@ -224,11 +225,12 @@ class LayoutController extends AbstractController
      * @return RedirectResponse|array<string, mixed>
      */
     #[Route(path: '/%eccube_admin_route%/content/layout/{id}/preview', name: 'admin_content_layout_preview', requirements: ['id' => '\d+'], methods: ['POST'])]
+    #[Template(template: '@admin/Content/layout.twig')] // 入力エラーの場合は edit() と同じ画面を再表示する
     public function preview(Request $request, $id): RedirectResponse|array
     {
         $form = $request->get('admin_layout');
         $this->isPreview = true;
 
-        return $this->edit($request, $id, $form['Page']);
+        return $this->edit($request, $id, is_array($form) ? IdUtil::toId($form['Page'] ?? null) : null);
     }
 }
