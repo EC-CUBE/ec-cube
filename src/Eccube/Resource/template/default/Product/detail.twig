@@ -208,11 +208,11 @@ file that was distributed with this source code.
                 if (slides.length > 1) {
                     var startX = null;
                     visual.addEventListener('pointerdown', function(e) {
-                        if (e.pointerType === 'mouse') return;
+                        if (e.pointerType === 'mouse' || !e.isPrimary) return;
                         startX = e.clientX;
                     });
                     visual.addEventListener('pointerup', function(e) {
-                        if (startX === null) return;
+                        if (startX === null || !e.isPrimary) return;
                         var dx = e.clientX - startX;
                         startX = null;
                         if (Math.abs(dx) <= visual.clientWidth / 5) return;

@@ -237,7 +237,12 @@
                     var status = statuses.shift();
                     if (!status) return;
                     ConfirmationModal.prototype.getPromises.call(self, progress, status.url, status.data)
-                        .then(function () {
+                        .then(function (result) {
+                            // エラー時は result が無いので, 残りの更新を行わずに終了する
+                            if (!result) {
+                                progress.resolve();
+                                return;
+                            }
                             if (statuses.length) {
                                 callback();
                             }

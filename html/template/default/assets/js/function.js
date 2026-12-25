@@ -15,13 +15,9 @@ document.addEventListener('DOMContentLoaded', function() {
     if (pagetop) pagetop.style.display = 'none';
 
     window.addEventListener('scroll', function() {
-        if (!pagetop) return;
-
         // ページトップフェードイン
-        if (window.scrollY > 300) {
-            pagetop.style.display = 'block';
-        } else {
-            pagetop.style.display = 'none';
+        if (pagetop) {
+            pagetop.style.display = window.scrollY > 300 ? 'block' : 'none';
         }
 
         // PC表示の時のみに適用
