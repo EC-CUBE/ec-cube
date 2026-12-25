@@ -389,7 +389,7 @@ ZAP の能動スキャンは、記録したリクエストのパラメータの�
 | CSV 出力項目の設定 (`/admin/setting/shop/csv`) | 項目の ID が選択中の CSV 種別のものでなければ 400 |
 | マスターデータの編集 | マスターデータのエンティティ名でなければ 400 |
 | ファイル管理の表示・ダウンロード、商品・支払方法の画像の読み込み・取り消し | ファイルが無ければ 404 |
-| ブロックの表示 (`view_block`)、受注登録の会員の取得 (`search/customer/id`)、`/catalog/product` | パラメータが ID だけで、無ければ 400 か 404 |
+| ブロックの表示 (`view_block`)、受注登録の会員の取得 (`search/customer/id`)、`/ucp/catalog/product` | パラメータが ID だけで、無ければ 400 か 404 |
 | ACP の checkout session の更新 | `line_items` の検証で 400 |
 | `/admin/authorize`・`/token` (eccube-api4) | `client_id`・`redirect_uri` の照合で 400、クライアント認証で 401 |
 | ログイン (`/admin/login`・`/mypage/login`) | 認証に失敗してログイン画面へ戻される |
