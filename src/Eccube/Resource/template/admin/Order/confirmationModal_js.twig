@@ -145,6 +145,7 @@
     function BulkStatusUpdate(modal, eventTarget) {
         ConfirmationModal.call(this, modal);
         this.eventTarget = eventTarget;
+        this.successCount = 0;
     }
     // extend super class
     BulkStatusUpdate.prototype = Object.create(ConfirmationModal.prototype, {
@@ -157,6 +158,27 @@
         getTotalCount: {
             value: function () {
                 return $('input[data-id]:checked').length;
+            }
+        },
+        progress: {
+            value: function (result, progress) {
+                // 変更できなかった場合は message に理由が入る
+                if (!result['message']) {
+                    this.successCount++;
+                }
+                ConfirmationModal.prototype.progress.call(this, result, progress);
+            }
+        },
+        always: {
+            value: function (result) {
+                ConfirmationModal.prototype.always.call(this, result);
+                if (this.successCount < this.totalCount) {
+                    $('.modal-body > p.modal-message', this.modal).text(
+                        "{{ 'admin.order.bulk_action__partial_complete_message'|trans }}"
+                            .replace(/%total%/, this.totalCount)
+                            .replace(/%success%/, this.successCount)
+                    );
+                }
             }
         },
         getPromises: {
