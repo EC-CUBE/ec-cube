@@ -13,9 +13,7 @@
 
 namespace Eccube\DependencyInjection\Resource;
 
-use Doctrine\DBAL\Connection;
-use Doctrine\DBAL\DriverManager;
-use Doctrine\DBAL\Tools\DsnParser;
+use Eccube\DependencyInjection\PluginDatabaseConnection;
 use Symfony\Component\Config\Resource\SelfCheckingResourceInterface;
 
 /**
@@ -31,14 +29,20 @@ use Symfony\Component\Config\Resource\SelfCheckingResourceInterface;
  *
  * 鮮度の判定は kernel.debug が true のときだけ行われる (ConfigCache が debug のときのみ
  * リソースを検査する) ため、本番環境で毎リクエスト DB へ問い合わせることはない。
+ *
+ * 接続は configurePlugins() と同じ作り方 (PluginDatabaseConnection) で行う. 判定と別の DB を読むと,
+ * 状態が毎回食い違って起動のたびにコンテナを作り直すことになる.
  */
 class PluginStateResource implements SelfCheckingResourceInterface
 {
     /**
-     * @param array<string, bool> $state プラグインコード => 有効かどうか
+     * @param array<string, bool>           $state      プラグインコード => 有効かどうか
+     * @param PluginDatabaseConnection|null $connection configurePlugins() が dtb_plugin を読んだ接続の作り方
      */
-    public function __construct(private readonly array $state)
-    {
+    public function __construct(
+        private readonly array $state,
+        private readonly ?PluginDatabaseConnection $connection,
+    ) {
     }
 
     #[\Override]
@@ -50,7 +54,13 @@ class PluginStateResource implements SelfCheckingResourceInterface
     #[\Override]
     public function isFresh(int $timestamp): bool
     {
-        $current = self::currentState();
+        // 接続の作り方を持たない (以前の版で書き出された) リソースは判定できないため, 一度作り直す
+        $connection = $this->connection ?? null;
+        if (null === $connection) {
+            return false;
+        }
+
+        $current = self::currentState($connection);
 
         // DB へ接続できないときは鮮度を判定できない。作り直しても同じ状態にしか
         // ならないため、古いとは扱わない (インストール前や DB 停止中に毎回
@@ -67,9 +77,13 @@ class PluginStateResource implements SelfCheckingResourceInterface
      *
      * @return array<string, bool>|null DB へ接続できない場合は null
      */
-    public static function currentState(): ?array
+    public static function currentState(PluginDatabaseConnection $connection): ?array
     {
-        $conn = self::createConnection();
+        try {
+            $conn = $connection->connect();
+        } catch (\Throwable) {
+            return null;
+        }
         if (null === $conn) {
             return null;
         }
@@ -77,7 +91,7 @@ class PluginStateResource implements SelfCheckingResourceInterface
         try {
             $plugins = $conn->executeQuery('select * from dtb_plugin')->fetchAllAssociative();
         } catch (\Throwable) {
-            // テーブルが無い (インストール前) 場合など.
+            // 接続できない場合や, テーブルが無い (インストール前) 場合など.
             return null;
         } finally {
             $conn->close();
@@ -107,41 +121,5 @@ class PluginStateResource implements SelfCheckingResourceInterface
         ksort($state);
 
         return $state;
-    }
-
-    /**
-     * DATABASE_URL から接続を作る.
-     *
-     * EccubeExtension::configurePlugins() と同じ理由で、コンテナのサービスは使わず
-     * DsnParser で DATABASE_URL を展開して直接接続する.
-     */
-    public static function createConnection(): ?Connection
-    {
-        $databaseUrl = (string) env('DATABASE_URL');
-        if ('' === $databaseUrl) {
-            return null;
-        }
-
-        $dsnParser = new DsnParser([
-            'db2' => 'ibm_db2',
-            'mssql' => 'pdo_sqlsrv',
-            'mysql' => 'pdo_mysql',
-            'mysql2' => 'pdo_mysql',
-            'postgres' => 'pdo_pgsql',
-            'postgresql' => 'pdo_pgsql',
-            'pgsql' => 'pdo_pgsql',
-            'sqlite' => 'pdo_sqlite',
-            'sqlite3' => 'pdo_sqlite',
-        ]);
-
-        try {
-            $conn = DriverManager::getConnection($dsnParser->parse($databaseUrl));
-            // Connection::connect() は DBAL 4 で protected のため、軽いクエリで疎通を確かめる.
-            $conn->executeQuery('select 1');
-        } catch (\Throwable) {
-            return null;
-        }
-
-        return $conn;
     }
 }
