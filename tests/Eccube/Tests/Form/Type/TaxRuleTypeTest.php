@@ -16,6 +16,7 @@ declare(strict_types=1);
 namespace Eccube\Tests\Form\Type;
 
 use Eccube\Form\Type\Admin\TaxRuleType;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Form\FormInterface;
 
 final class TaxRuleTypeTest extends AbstractTypeTestCase
@@ -78,5 +79,24 @@ final class TaxRuleTypeTest extends AbstractTypeTestCase
 
         $this->form->submit($this->formData);
         $this->assertFalse($this->form->isValid());
+    }
+
+    #[DataProvider(methodName: 'taxRateProvider')]
+    public function testTaxRateRange(string $taxRate, bool $expected): void
+    {
+        $this->formData['tax_rate'] = $taxRate;
+
+        $this->form->submit($this->formData);
+        $this->assertSame($expected, $this->form->get('tax_rate')->isValid());
+    }
+
+    /**
+     * @return \Iterator<string, array{string, bool}>
+     */
+    public static function taxRateProvider(): \Iterator
+    {
+        yield '下限' => ['0', true];
+        yield '上限' => ['100', true];
+        yield '上限を超える' => ['101', false];
     }
 }
