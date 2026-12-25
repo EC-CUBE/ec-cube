@@ -32,6 +32,11 @@ use Eccube\Service\AgentCommerce\Exception\AgentCheckoutErrorCode;
 use Eccube\Service\AgentCommerce\Exception\AgentCheckoutException;
 use Eccube\Service\AgentCommerce\Payment\AgentPaymentMethodResolverInterface;
 use Eccube\Service\OrderHelper;
+use Eccube\Service\PurchaseFlow\Processor\DeliveryFeeChangeValidator;
+use Eccube\Service\PurchaseFlow\Processor\PaymentChargeChangeValidator;
+use Eccube\Service\PurchaseFlow\Processor\PriceChangeValidator;
+use Eccube\Service\PurchaseFlow\Processor\TaxRateChangeValidator;
+use Eccube\Service\PurchaseFlow\ProcessResult;
 use Eccube\Service\PurchaseFlow\PurchaseContext;
 use Eccube\Service\PurchaseFlow\PurchaseFlow;
 use Eccube\Service\PurchaseFlow\PurchaseFlowResult;
@@ -109,6 +114,11 @@ class AgentCheckoutPurchaseFlowAdapter
      * ビジネス系エラー (在庫不足・販売制限等) は例外でなく messages[] に反映し、その場合は
      * prepare を行わない。プロトコル系エラー (不正な商品参照等) は呼び出し前段で弾く。
      *
+     * 警告 (見積後の価格変更、在庫・販売制限による数量の切り詰め等) が出た場合も prepare を行わない。
+     * validate は受注を新しい価格・数量へ書き換えるため、そのまま確定すると購入者が見ていない金額・数量で
+     * 受注が成立する。店頭の購入フローが警告で注文手続き画面へ戻すのと同じ扱い
+     * ({@link \Eccube\Controller\AbstractShoppingController::executePurchaseFlow()})。
+     *
      * 注意: PurchaseFlow の StockReduceProcessor が EntityManager::lock() (悲観ロック) を使うため、
      * **トランザクションがアクティブな状態で呼ぶこと**。トランザクション境界の管理 (および
      * EMV-3DS 等の外部サイト遷移時の中断) は決済オーケストレーション層 (PaymentMethod 相当の
@@ -117,9 +127,11 @@ class AgentCheckoutPurchaseFlowAdapter
      */
     public function prepare(Order $Order, ?Customer $member = null): AgentCheckoutResult
     {
+        $this->forgetStockLocks($Order);
+
         $messages = $this->runFlow(function (PurchaseContext $context) use ($Order): PurchaseFlowResult {
             $result = $this->shoppingPurchaseFlow->validate($Order, $context);
-            if (!$result->hasError()) {
+            if (!$result->hasError() && !$result->hasWarning()) {
                 $this->shoppingPurchaseFlow->prepare($Order, $context);
             }
 
@@ -151,9 +163,27 @@ class AgentCheckoutPurchaseFlowAdapter
      */
     public function rollback(Order $Order, ?Customer $member = null): void
     {
+        $this->forgetStockLocks($Order);
+
         $context = new PurchaseContext(clone $Order, $member);
         $this->shoppingPurchaseFlow->rollback($Order, $context);
         $this->entityManager->flush();
+    }
+
+    /**
+     * 受注の商品在庫について「このリクエストでロック済み」の印を外す.
+     *
+     * StockReduceProcessor は在庫行をロックしたら ProductStock の非永続フィールド (productClassId) に印を残し、
+     * 印があればロックと再読込を省く。店頭の購入は 1 リクエストで 1 回しか在庫を触らないため問題にならないが、
+     * エージェントチェックアウトは 1 つの EntityManager でトランザクションを繰り返す (期限切れの一括回収等)。
+     * 印が残ったままだと、2 回目以降のトランザクションでロックせず古い在庫値を書き戻し、間に入った
+     * 別の購入の在庫の増減を上書きする。在庫を増減する前に印を外し、必ずロックと最新値の再読込をさせる。
+     */
+    private function forgetStockLocks(Order $Order): void
+    {
+        foreach ($Order->getProductOrderItems() as $item) {
+            $item->getProductClass()?->getProductStock()?->setProductClassId(null);
+        }
     }
 
     /**
@@ -169,16 +199,32 @@ class AgentCheckoutPurchaseFlowAdapter
         $result = $flow($context);
 
         // PurchaseFlow の結果は自由文のため理由を細分化できない。ItemHolder 由来のエラーは検証失敗の
-        // 総称 INVALID、ItemValidator 由来の警告は数量調整等の LIMITED_AVAILABILITY を付す。
+        // 総称 INVALID を付す。警告は返した Validator で金額の変更と数量調整等を分ける。
         $messages = [];
         foreach ($result->getErrors() as $error) {
             $messages[] = new AgentCheckoutMessage(AgentCheckoutMessageLevel::ERROR, (string) $error->getMessage(), AgentCheckoutMessageCode::INVALID);
         }
         foreach ($result->getWarning() as $warning) {
-            $messages[] = new AgentCheckoutMessage(AgentCheckoutMessageLevel::WARNING, (string) $warning->getMessage(), AgentCheckoutMessageCode::LIMITED_AVAILABILITY);
+            $messages[] = new AgentCheckoutMessage(AgentCheckoutMessageLevel::WARNING, (string) $warning->getMessage(), $this->warningCodeFor($warning));
         }
 
         return $messages;
+    }
+
+    /**
+     * 警告を返した Validator から理由コードを決める.
+     *
+     * 金額の変更以外 (在庫・販売制限・販売終了等) は、数量を減らす・0 にする調整のため LIMITED_AVAILABILITY とする。
+     */
+    private function warningCodeFor(ProcessResult $warning): AgentCheckoutMessageCode
+    {
+        return match ($warning->getClass()) {
+            PriceChangeValidator::class,
+            DeliveryFeeChangeValidator::class,
+            PaymentChargeChangeValidator::class,
+            TaxRateChangeValidator::class => AgentCheckoutMessageCode::PRICE_CHANGED,
+            default => AgentCheckoutMessageCode::LIMITED_AVAILABILITY,
+        };
     }
 
     /**

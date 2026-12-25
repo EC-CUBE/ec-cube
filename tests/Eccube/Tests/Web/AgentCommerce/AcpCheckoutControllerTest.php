@@ -174,6 +174,52 @@ final class AcpCheckoutControllerTest extends EccubeTestCase
         $this->assertNotEmpty($created['messages'], '住所要求のメッセージを含む');
     }
 
+    /**
+     * 都道府県名として解決できない state では送料を計算できないため、ready_for_payment にせず確定もさせない.
+     */
+    public function testUnresolvableStateIsNotReadyAndCannotBeCompleted(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $payload = $this->createPayload((int) $ProductClass->getId());
+        $payload['fulfillment_details']['address']['state'] = 'JP-27';
+
+        $created = $this->postJson('/acp/checkout_sessions', $payload);
+        $this->assertSame('not_ready_for_payment', $created['status'], '都道府県を解決できない住所は not_ready_for_payment');
+
+        $this->postJson('/acp/checkout_sessions/'.$created['id'].'/complete', []);
+        $this->assertSame(Response::HTTP_BAD_REQUEST, $this->client->getResponse()->getStatusCode(), '未確定のセッションは確定できない');
+    }
+
+    public function testUnsupportedCurrencyIsRejected(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $payload = $this->createPayload((int) $ProductClass->getId());
+        $payload['currency'] = 'usd';
+
+        $error = $this->postJson('/acp/checkout_sessions', $payload);
+        $this->assertSame(Response::HTTP_BAD_REQUEST, $this->client->getResponse()->getStatusCode(), '店舗の通貨以外は受け付けない');
+        $this->assertSame('unsupported_currency', $error['code']);
+    }
+
+    /**
+     * 確定済みのセッションは update で見積を作り直せない (確定済み受注との紐付けが外れるため).
+     */
+    public function testCompletedSessionCannotBeUpdated(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $payload = $this->createPayload((int) $ProductClass->getId());
+        $created = $this->postJson('/acp/checkout_sessions', $payload);
+        $completed = $this->postJson('/acp/checkout_sessions/'.$created['id'].'/complete', []);
+        $this->assertSame('completed', $completed['status']);
+
+        $error = $this->postJson('/acp/checkout_sessions/'.$created['id'], $payload);
+        $this->assertSame(Response::HTTP_BAD_REQUEST, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->assertSame('invalid_session_state', $error['code']);
+
+        $after = $this->getJson('/acp/checkout_sessions/'.$created['id']);
+        $this->assertSame('completed', $after['status'], 'completed のまま');
+    }
+
     public function testGetUnknownSessionReturns404(): void
     {
         $this->getJson('/acp/checkout_sessions/acp_cs_does_not_exist');
@@ -342,7 +388,7 @@ final class AcpCheckoutControllerTest extends EccubeTestCase
     }
 
     /**
-     * 回収処理 (#7221) が未実装で expired へ遷移させる経路が無いため、DB 上のステータスを直接書き換える.
+     * 回収処理を経ずに終端へ遷移させるため、DB 上のステータスを直接書き換える.
      */
     private function forceStatus(string $sessionId, int $statusId): void
     {
@@ -382,6 +428,43 @@ final class AcpCheckoutControllerTest extends EccubeTestCase
         }
 
         return $value;
+    }
+
+    /**
+     * ready の後に販売価格が変わったら、complete は確定せず警告と再計算した金額を返す (#7219).
+     */
+    public function testPriceChangeBeforeCompleteReturnsWarningWithoutCompleting(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/acp/checkout_sessions', $this->createPayload((int) $ProductClass->getId()));
+        $this->assertSame('ready_for_payment', $created['status']);
+        $totalBefore = $this->totalOf($created);
+
+        $ProductClass->setPrice02((string) ((int) $ProductClass->getPrice02() * 2));
+        $this->entityManager->flush();
+
+        $result = $this->postJson('/acp/checkout_sessions/'.$created['id'].'/complete', []);
+        $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->assertSame('ready_for_payment', $result['status'], '確定せず ready_for_payment のまま');
+        $this->assertArrayNotHasKey('order', $result, '受注を確定しない');
+        $this->assertContains('warning', array_column($result['messages'] ?? [], 'type'), '価格変更を警告で返す');
+        $this->assertGreaterThan($totalBefore, $this->totalOf($result), '再計算した金額を返す');
+
+        $completed = $this->postJson('/acp/checkout_sessions/'.$created['id'].'/complete', []);
+        $this->assertSame('completed', $completed['status'], '新しい金額の提示後の complete は確定する');
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function totalOf(array $body): int
+    {
+        foreach ($body['totals'] ?? [] as $total) {
+            if (($total['type'] ?? null) === 'total') {
+                return (int) $total['amount'];
+            }
+        }
+        $this->fail('totals に total が無い');
     }
 
     public function testMissingBearerReturns401(): void

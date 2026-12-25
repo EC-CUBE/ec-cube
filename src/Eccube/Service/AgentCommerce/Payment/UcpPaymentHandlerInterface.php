@@ -42,15 +42,14 @@ interface UcpPaymentHandlerInterface extends AgentCheckoutPaymentHandlerInterfac
      * UCP は ACP と異なり、再開 complete の入力もこのクレデンシャル経由で届く。追加認証の結果など
      * **再開に必要な項目を戻り値から落とさない**こと (落とすと REQUIRES_ACTION から復帰できなくなる)。
      *
-     * 本メソッドは complete の状態機械の**外側** (controller のペイロード解決時) で呼ばれるため、
-     * {@link \Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutCompletionService} の
-     * authorize/capture 用の砦が効かない。**例外を投げてはならない**。トークンを解決できない入力も
-     * そのまま返し、{@link AgentCheckoutPaymentHandlerInterface::authorize()} 側で fail-closed に
-     * 失敗させること (状態機械へ入れば在庫の回収とセッション遷移が伴う)。
+     * 本メソッドは complete の状態機械の中で、在庫引当の後・
+     * {@link AgentCheckoutPaymentHandlerInterface::authorize()} の直前に 1 度だけ呼ばれる。セッションの状態・
+     * 期限・見積の警告 (価格変更等) で確定を止める場合には呼ばれないため、ワンショットのトークンは消費されない。
      *
-     * 契約に反して投げた場合も HTTP 500 にはならない。controller が捕捉してビジネス系エラー
-     * (HTTP 200 + messages[]) へ写像し、セッションを据え置いて再試行を許す。ただしその経路では
-     * 失敗理由をエージェントへ伝えられないため、依存してはならない。
+     * **例外を投げてはならない**。トークンを解決できない入力もそのまま返し、authorize 側で fail-closed に
+     * 失敗させること。契約に反して投げた場合も HTTP 500 にはならず、状態機械が捕捉してこのリクエストの引当を戻し、
+     * ビジネス系エラー (HTTP 200 + messages[]) としてセッションを据え置く。ただしその経路では失敗理由を
+     * エージェントへ伝えられないため、依存してはならない。
      *
      * @param array<string, mixed> $credential payment.instruments[].credential の中立表現 (type/token 等)
      *

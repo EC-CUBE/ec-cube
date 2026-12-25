@@ -20,9 +20,12 @@ use Eccube\Entity\Master\CheckoutSessionStatus;
 use Eccube\Entity\Order;
 use Eccube\Entity\ProductClass;
 use Eccube\Repository\BaseInfoRepository;
+use Eccube\Repository\CheckoutSessionRepository;
+use Eccube\Repository\TaxRuleRepository;
 use Eccube\Service\AgentCommerce\Payment\AgentCheckoutPaymentHandlerRegistry;
 use Eccube\Service\AgentCommerce\Payment\PaymentOutcome;
 use Eccube\Service\AgentCommerce\Payment\UcpPaymentHandlerInterface;
+use Eccube\Service\Payment\Method\CreditCard;
 use Eccube\Tests\EccubeTestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -73,7 +76,7 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
         $response = $this->client->getResponse();
 
         /** @var array<string, mixed> $decoded */
-        $decoded = json_decode((string) $response->getContent(), true);
+        $decoded = json_decode((string) $response->getContent(), true) ?? [];
 
         return $decoded;
     }
@@ -153,9 +156,8 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
     /**
      * exchangePaymentToken() が契約に反して例外を投げても HTTP 500 にせずビジネス系エラーへ写像する.
      *
-     * 本メソッドは complete の状態機械の**外側** (controller のペイロード解決時) で呼ばれるため、
-     * {@link \Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutCompletionService} が
-     * authorize/capture に対して持つ例外の砦が効かない。
+     * 例外は {@link \Eccube\Service\AgentCommerce\CheckoutSession\AgentCheckoutCompletionService} が
+     * 捕捉し、セッションを据え置く。
      */
     public function testPaymentTokenExchangeExceptionIsMappedToBusinessError(): void
     {
@@ -169,6 +171,9 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
         $ProductClass = $this->createPurchasableProductClass('100');
         $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
 
+        // カーネルを再起動しないと、税率のメモリキャッシュが前のリクエストの EntityManager のエンティティを持ち続ける。
+        self::getContainer()->get(TaxRuleRepository::class)->clearCache();
+
         $completed = $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', [
             'payment' => ['instruments' => [['handler_id' => self::THROWING_HANDLER_ID, 'credential' => ['token' => 'tok_broken']]]],
         ]);
@@ -178,6 +183,83 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
         $this->assertNotEmpty($completed['messages'] ?? [], 'ビジネス系エラーとして messages[] を返す');
         $this->assertNotSame('', $completed['messages'][0]['content'] ?? '', 'メッセージ本文が空でない');
         $this->assertSame('error', $completed['messages'][0]['type'] ?? null);
+    }
+
+    /**
+     * 価格変更の警告で止まる complete では、クレデンシャルを交換しない (交換すると例外を投げるハンドラで確かめる).
+     */
+    public function testPriceChangeWarningStopsBeforeTokenExchange(): void
+    {
+        $this->client->disableReboot();
+        self::getContainer()->set(
+            AgentCheckoutPaymentHandlerRegistry::class,
+            new AgentCheckoutPaymentHandlerRegistry([$this->throwingUcpHandler()]),
+        );
+
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
+        $ProductClass->setPrice02((string) ((int) $ProductClass->getPrice02() * 2));
+        $this->entityManager->flush();
+
+        $payload = ['payment' => ['instruments' => [['handler_id' => self::THROWING_HANDLER_ID, 'credential' => ['token' => 'tok_one_shot']]]]];
+        // カーネルを再起動しないと、税率のメモリキャッシュが前のリクエストの EntityManager のエンティティを持ち続ける。
+        self::getContainer()->get(TaxRuleRepository::class)->clearCache();
+        $stopped = $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', $payload);
+        $this->assertSame(['price_changed'], array_column($stopped['messages'] ?? [], 'code'), '交換の失敗ではなく、価格変更の警告だけを返す');
+
+        self::getContainer()->get(TaxRuleRepository::class)->clearCache();
+        $retried = $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', $payload);
+        $this->assertSame(['payment_failed'], array_column($retried['messages'] ?? [], 'code'), '警告が無くなった complete で初めて交換する');
+    }
+
+    /**
+     * 注文に使えない handler_id は、クレデンシャルを交換する前に拒否する (ワンショットのトークンを消費しない).
+     */
+    public function testUnusableHandlerIdIsRejectedBeforeTokenExchange(): void
+    {
+        $this->client->disableReboot();
+        $handler = new class implements UcpPaymentHandlerInterface {
+            public int $exchangeCount = 0;
+
+            public function getHandlerId(): string
+            {
+                return 'unsupported_handler';
+            }
+
+            public function exchangePaymentToken(array $credential): array
+            {
+                ++$this->exchangeCount;
+
+                return ['token' => 'tok_exchanged'];
+            }
+
+            public function authorize(Order $order, array $paymentData, array $paymentReference = []): PaymentOutcome
+            {
+                return PaymentOutcome::completed('should_not_be_reached');
+            }
+
+            public function capture(Order $order, array $paymentData, PaymentOutcome $authorization): PaymentOutcome
+            {
+                return PaymentOutcome::completed('should_not_be_reached');
+            }
+
+            public function supports(Order $order): bool
+            {
+                return false;
+            }
+        };
+        self::getContainer()->set(AgentCheckoutPaymentHandlerRegistry::class, new AgentCheckoutPaymentHandlerRegistry([$handler]));
+
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
+
+        $completed = $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', [
+            'payment' => ['instruments' => [['handler_id' => 'unsupported_handler', 'credential' => ['token' => 'tok_one_shot']]]],
+        ]);
+
+        $this->assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->assertSame('payment_handler_not_found', $completed['code'] ?? $completed['messages'][0]['code'] ?? null);
+        $this->assertSame(0, $handler->exchangeCount, 'クレデンシャルを交換しない');
     }
 
     /**
@@ -344,7 +426,7 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
     }
 
     /**
-     * 回収処理 (#7221) が未実装で expired へ遷移させる経路が無いため、DB 上のステータスを直接書き換える.
+     * 回収処理を経ずに終端へ遷移させるため、DB 上のステータスを直接書き換える.
      */
     private function forceStatus(string $sessionId, int $statusId): void
     {
@@ -384,6 +466,222 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
         }
 
         return $value;
+    }
+
+    /**
+     * ready の後に販売価格が変わったら、complete は確定せず警告と再計算した金額を返す (#7219).
+     */
+    public function testPriceChangeBeforeCompleteReturnsWarningWithoutCompleting(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
+        $this->assertSame('ready_for_complete', $created['status']);
+        $totalBefore = $this->totalOf($created);
+
+        $ProductClass->setPrice02((string) ((int) $ProductClass->getPrice02() * 2));
+        $this->entityManager->flush();
+
+        $result = $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', []);
+        $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->assertSame('ready_for_complete', $result['status'], '確定せず ready_for_complete のまま');
+        $this->assertArrayNotHasKey('order', $result, '受注を確定しない');
+        $this->assertContains('warning', array_column($result['messages'] ?? [], 'type'), '価格変更を警告で返す');
+        $this->assertContains('price_changed', array_column($result['messages'] ?? [], 'code'), '数量調整 (quantity_adjusted) と区別する');
+        $this->assertGreaterThan($totalBefore, $this->totalOf($result), '再計算した金額を返す');
+
+        $completed = $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', []);
+        $this->assertSame('completed', $completed['status'], '新しい金額の提示後の complete は確定する');
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function totalOf(array $body): int
+    {
+        foreach ($body['totals'] ?? [] as $total) {
+            if (($total['type'] ?? null) === 'total') {
+                return (int) $total['amount'];
+            }
+        }
+        $this->fail('totals に total が無い');
+    }
+
+    /**
+     * 報告の再現手順: ハンドラの無いカード決済が割り当たったセッションへ、署名なし・本文 {} で complete しても確定しない.
+     */
+    public function testHandlerlessCardPaymentIsNotCompletedWithoutHandlerId(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
+        $this->assertSame('ready_for_complete', $created['status']);
+
+        // 決済プラグインのクレジットカード決済 (CreditCard 継承・エージェント決済ハンドラ無し) が割り当たった状態にする。
+        $order = $this->findOrderOfSession($created['id']);
+        $order->getPayment()?->setMethodClass(CreditCard::class);
+        $this->entityManager->flush();
+
+        $completed = $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', []);
+
+        $this->assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->assertNotSame('completed', $completed['status'], '決済処理を通らないまま確定しない');
+        $this->assertArrayNotHasKey('order', $completed);
+        $this->assertSame('error', $completed['messages'][0]['type'] ?? null);
+    }
+
+    /**
+     * 都道府県名として解決できない region では送料を計算できないため、ready にせず確定もさせない.
+     */
+    public function testUnresolvableRegionIsIncompleteAndCannotBeCompleted(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $payload = $this->createPayload((int) $ProductClass->getId());
+        $payload['fulfillment']['destinations'][0]['address_region'] = 'Osaka';
+
+        $created = $this->postJson('/ucp/checkout-sessions', $payload);
+        $this->assertSame('incomplete', $created['status'], '都道府県を解決できない住所は incomplete');
+        $this->assertNotEmpty($created['messages']);
+
+        $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', []);
+        $this->assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $this->client->getResponse()->getStatusCode(), 'incomplete は確定できない');
+    }
+
+    /**
+     * ready のセッションを別商品・不備のある住所で update したら、以前の見積の Order を残さない.
+     *
+     * 残すと、update の応答 (新しい商品の暫定見積) と GET の応答 (以前の商品・合計) が食い違う。
+     */
+    public function testInvalidAddressUpdateDetachesPreviousOrder(): void
+    {
+        $first = $this->createPurchasableProductClass('100');
+        $second = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $first->getId()));
+        $this->assertSame('ready_for_complete', $created['status']);
+
+        $payload = $this->createPayload((int) $second->getId());
+        $payload['fulfillment']['destinations'][0]['address_region'] = 'Osaka';
+        $updated = $this->postJson('/ucp/checkout-sessions/'.$created['id'], $payload, 'PUT');
+        $this->assertSame('incomplete', $updated['status']);
+
+        $this->client->request(Request::METHOD_GET, '/ucp/checkout-sessions/'.$created['id']);
+        $got = json_decode((string) $this->client->getResponse()->getContent(), true);
+        $this->assertSame('incomplete', $got['status']);
+        $this->assertSame([(string) $second->getId()], array_column($got['line_items'], 'id'), 'GET も update 後の明細を返す');
+    }
+
+    /**
+     * ready のセッションを別商品・住所なしで update した場合も、以前の見積の Order を残さない.
+     */
+    public function testUpdateWithoutAddressDetachesPreviousOrder(): void
+    {
+        $first = $this->createPurchasableProductClass('100');
+        $second = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $first->getId()));
+        $this->assertSame('ready_for_complete', $created['status']);
+
+        $updated = $this->postJson('/ucp/checkout-sessions/'.$created['id'], $this->createPayload((int) $second->getId(), withAddress: false), 'PUT');
+        $this->assertSame('incomplete', $updated['status']);
+
+        $this->client->request(Request::METHOD_GET, '/ucp/checkout-sessions/'.$created['id']);
+        $got = json_decode((string) $this->client->getResponse()->getContent(), true);
+        $this->assertSame('incomplete', $got['status']);
+        $this->assertSame([(string) $second->getId()], array_column($got['line_items'], 'id'), 'GET も update 後の明細を返す');
+    }
+
+    public function testMissingBuyerEmailIsIncomplete(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $payload = $this->createPayload((int) $ProductClass->getId());
+        unset($payload['buyer']['email']);
+
+        $created = $this->postJson('/ucp/checkout-sessions', $payload);
+        $this->assertSame('incomplete', $created['status'], 'メールアドレスの無い購入者は incomplete');
+    }
+
+    public function testHyphenatedPostalCodeIsNormalized(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $payload = $this->createPayload((int) $ProductClass->getId());
+        $payload['fulfillment']['destinations'][0]['postal_code'] = '530-0001';
+
+        $created = $this->postJson('/ucp/checkout-sessions', $payload);
+        $this->assertSame('ready_for_complete', $created['status'], 'ハイフン付きの郵便番号は店頭と同様に吸収する');
+    }
+
+    public function testUnsupportedCurrencyIsRejected(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $payload = $this->createPayload((int) $ProductClass->getId());
+        $payload['currency'] = 'USD';
+
+        $error = $this->postJson('/ucp/checkout-sessions', $payload);
+        $this->assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $this->client->getResponse()->getStatusCode(), '店舗の通貨以外は受け付けない');
+        $this->assertSame('unsupported_currency', $error['code']);
+    }
+
+    /**
+     * 確定済みのセッションは update で見積を作り直せない (確定済み受注との紐付けが外れるため).
+     */
+    public function testCompletedSessionCannotBeUpdated(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $payload = $this->createPayload((int) $ProductClass->getId());
+        $created = $this->postJson('/ucp/checkout-sessions', $payload);
+        $completed = $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', []);
+        $this->assertSame('completed', $completed['status']);
+
+        $this->postJson('/ucp/checkout-sessions/'.$created['id'], $payload, 'PUT');
+        $this->assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+
+        $this->client->request(Request::METHOD_GET, '/ucp/checkout-sessions/'.$created['id']);
+        $after = json_decode((string) $this->client->getResponse()->getContent(), true);
+        $this->assertSame('completed', $after['status'], 'completed のまま');
+        $this->assertArrayHasKey('order', $after);
+    }
+
+    /**
+     * 署名付きで作成された (エージェントに束縛された) セッションは、未署名のリクエストからは見えない.
+     */
+    public function testAgentBoundSessionIsHiddenFromUnsignedRequests(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()));
+
+        // 署名を検証できたエージェントが作成したセッション相当にする。
+        $session = self::getContainer()->get(CheckoutSessionRepository::class)->findOneBySessionId($created['id']);
+        $this->assertInstanceOf(CheckoutSession::class, $session);
+        $session->setAgentId('https://agent.example/.well-known/ucp');
+        $this->entityManager->flush();
+
+        $this->client->request(Request::METHOD_GET, '/ucp/checkout-sessions/'.$created['id'], [], [], [
+            'HTTP_UCP_AGENT' => 'profile="https://agent.example/.well-known/ucp"',
+        ]);
+        $this->assertSame(Response::HTTP_NOT_FOUND, $this->client->getResponse()->getStatusCode(), '未署名の UCP-Agent ヘッダでは名乗れない (購入者情報を返さない)');
+
+        $this->postJson('/ucp/checkout-sessions/'.$created['id'].'/complete', []);
+        $this->assertSame(Response::HTTP_NOT_FOUND, $this->client->getResponse()->getStatusCode(), 'complete も遮断する');
+    }
+
+    /**
+     * 未署名の UCP-Agent ヘッダ値は受注の agent_id に記録しない (誰でも名乗れるため).
+     */
+    public function testUnsignedAgentHeaderIsNotRecordedOnOrder(): void
+    {
+        $ProductClass = $this->createPurchasableProductClass('100');
+        $created = $this->postJson('/ucp/checkout-sessions', $this->createPayload((int) $ProductClass->getId()), 'POST', [
+            'HTTP_UCP_AGENT' => 'profile="https://spoofed.example/.well-known/ucp"',
+        ]);
+
+        $this->assertNull($this->findOrderOfSession($created['id'])->getAgentId());
+    }
+
+    private function findOrderOfSession(string $sessionId): Order
+    {
+        $session = self::getContainer()->get(CheckoutSessionRepository::class)->findOneBySessionId($sessionId);
+        $this->assertInstanceOf(CheckoutSession::class, $session);
+        $order = $session->getOrder();
+        $this->assertInstanceOf(Order::class, $order);
+
+        return $order;
     }
 
     public function testDisabledFlagReturns404(): void
