@@ -94,7 +94,7 @@ class OrderItemType extends AbstractType
                 'required' => true,
                 'constraints' => [
                     new Assert\NotBlank(),
-                    new Assert\Range(min: 0),
+                    new Assert\Range(min: 0, max: 100),
                     new Assert\Regex(
                         pattern: "/^\d+(\.\d+)?$/u",
                         message: 'form_error.float_only'
