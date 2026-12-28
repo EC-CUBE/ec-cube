@@ -249,7 +249,8 @@ class AcpCheckoutSessionMapper
     /**
      * `Order` の金額から ACP totals[] を組み立てる.
      *
-     * subtotal と total は常に出力し、discount(負)/fulfillment/fee(代引手数料)/tax は非零のときのみ出力する。
+     * subtotal と total は常に出力し、discount(負)/fulfillment/fee(代引手数料) は非零のときのみ出力する。
+     * 各行は税込のため tax 行は出さない (内税を加算行として出すと、内訳の合計が total を超える)。
      *
      * @return list<array<string, mixed>>
      */
@@ -276,11 +277,6 @@ class AcpCheckoutSessionMapper
         $fee = $convert($order->getCharge());
         if ($fee !== 0) {
             $totals[] = $this->total('fee', 'Fee', $fee);
-        }
-
-        $tax = $convert($order->getTax());
-        if ($tax !== 0) {
-            $totals[] = $this->total('tax', 'Tax', $tax);
         }
 
         $totals[] = $this->total('total', 'Total', $convert($order->getPaymentTotal()));
