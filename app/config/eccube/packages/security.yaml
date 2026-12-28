@@ -21,9 +21,8 @@ security:
             id: Eccube\Security\Core\User\CustomerProvider
     # https://symfony.com/doc/current/security.html#initial-security-yml-setup-authentication
     firewalls:
-        dev:
-            pattern: ^/(_(profiler|wdt)|css|images|js)/
-            security: false
+        # ファイアウォールは上から順に照合され, 最初に一致したものだけが使われる.
+        # dev (security: false) を先に置くと, 管理画面の URL が images などのときに認証が掛からなくなるため, admin を必ず dev より前に置く.
         admin:
             pattern: '^/%eccube_admin_route%/'
             provider: member_provider
@@ -43,6 +42,9 @@ security:
             logout:
                 path: admin_logout
                 target: admin_login
+        dev:
+            pattern: ^/(_(profiler|wdt)|css|images|js)/
+            security: false
         customer:
             pattern: ^/
             provider: customer_provider
