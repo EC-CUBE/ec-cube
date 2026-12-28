@@ -21,6 +21,7 @@ use Eccube\Entity\Member;
 use Eccube\Repository\AuthorityRoleRepository;
 use Eccube\Repository\Master\AuthorityRepository;
 use Eccube\Tests\Web\Admin\AbstractAdminWebTestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -143,6 +144,48 @@ final class AuthorityControllerTest extends AbstractAdminWebTestCase
         $this->assertInstanceOf(AuthorityRole::class, $AuthorityRole);
         $this->actual = $AuthorityRole->getDenyUrl();
         $this->verify();
+    }
+
+    /**
+     * 正規表現として不正な拒否URLは保存しない
+     */
+    #[DataProvider(methodName: 'invalidRegexDenyUrlProvider')]
+    public function testAuthoritySubmitWithInvalidRegexDenyUrl(string $denyUrl): void
+    {
+        $this->deleteAllRows(['dtb_authority_role']);
+        $form = [
+            [
+                'Authority' => 1,
+                'deny_url' => $denyUrl,
+            ],
+        ];
+        $crawler = $this->client->request(
+            Request::METHOD_POST,
+            $this->generateUrl('admin_setting_system_authority'),
+            [
+                'form' => [
+                    'AuthorityRoles' => $form,
+                    '_token' => 'dummy',
+                ],
+            ]
+        );
+
+        $this->assertFalse($this->client->getResponse()->isRedirection(), '保存されず、入力画面を出し直す');
+        $this->assertStringContainsString(
+            trans('admin.setting.system.authority.deny_url_is_invalid_regex'),
+            $crawler->filter('form')->text()
+        );
+        $this->assertCount(0, $this->authorityRoleRepository->findAll());
+    }
+
+    /**
+     * @return \Iterator<string, array{string}>
+     */
+    public static function invalidRegexDenyUrlProvider(): \Iterator
+    {
+        yield '閉じ括弧が無い' => ['/content/(file'];
+        yield '角括弧が閉じていない' => ['/content/file_manager['];
+        yield '外側のグループを閉じる' => ['/a)|(b'];
     }
 
     /**

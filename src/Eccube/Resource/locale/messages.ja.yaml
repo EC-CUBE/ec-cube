@@ -1487,6 +1487,7 @@ admin.setting.system.authority.add_row: 行を追加
 admin.setting.system.authority.authority_not_selected: 権限が選択されていません。
 admin.setting.system.authority.deny_url_is_empty: 拒否URLが入力されていません。
 admin.setting.system.authority.deny_url_is_invalid: 「/」を必ず記入してください。
+admin.setting.system.authority.deny_url_is_invalid_regex: 拒否URLを正規表現として解釈できません。括弧の閉じ忘れなどがないか確認してください。
 
 #------------------------------------------------------------------------------------
 # 設定：システム設定：セキュリティ管理
