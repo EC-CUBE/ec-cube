@@ -28,7 +28,7 @@ jobs:
         # release 公開時のみ arm64 を含める。 workflow_call (CI) は既定の amd64 のみで、
         # ジョブ数・所要時間は従来と変わらない。
         platform: ${{ fromJSON(inputs.platforms || '["linux/amd64", "linux/arm64"]') }}
-        php: [ '8.2', '8.3', '8.4', '8.5' ]
+        php: [ '8.2', '8.3', '8.4', '8.5', '8.6' ]
         db: [ pgsql ]
         include:
           - db: pgsql
@@ -46,6 +46,9 @@ jobs:
           # PHP 8.5 以降は opcache がコア組み込みのため install 対象から除外する
           - php: '8.5'
             tag: '8.5-apache'
+            ext_install_args: 'zip gd mysqli pdo_mysql intl'
+          - php: '8.6'
+            tag: '8.6-apache'
             ext_install_args: 'zip gd mysqli pdo_mysql intl'
 
     steps:
@@ -163,7 +166,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: [ '8.2', '8.3', '8.4', '8.5' ]
+        php: [ '8.2', '8.3', '8.4', '8.5', '8.6' ]
 
     steps:
       - name: downcase REPO

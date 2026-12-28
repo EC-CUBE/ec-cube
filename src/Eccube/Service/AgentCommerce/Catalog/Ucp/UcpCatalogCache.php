@@ -35,7 +35,7 @@ class UcpCatalogCache
     /**
      * キャッシュ名前空間.
      */
-    private const NAMESPACE = 'agent_commerce_ucp_catalog';
+    private const CACHE_NAMESPACE = 'agent_commerce_ucp_catalog';
 
     private readonly FilesystemAdapter $adapter;
 
@@ -49,7 +49,7 @@ class UcpCatalogCache
         private readonly int $defaultLifetime = 3600,
     ) {
         $this->adapter = new FilesystemAdapter(
-            self::NAMESPACE,
+            self::CACHE_NAMESPACE,
             $this->defaultLifetime,
             rtrim($cacheDir, '/').'/agent-commerce/catalog',
         );

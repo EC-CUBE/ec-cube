@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: [ '8.2', '8.3', '8.4', '8.5' ]
+        php: [ '8.2', '8.3', '8.4', '8.5', '8.6' ]
         db: [ pgsql, mysql ]
         include:
           - db: pgsql
@@ -109,10 +109,10 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
-          # 追加拡張は指定しない (必要な拡張は setup-php 既定で揃う)。共有レンタルサーバー相当の環境を
-          # 再現するため sodium は意図的に外す: composer.json の config.platform.ext-sodium だけで
-          # api44 (lcobucci/jwt の ext-sodium 要求) が導入でき、実行時も RSA/openssl 経路で動作することを
-          # 検証する (#6827)。redis も本 E2E は FilesystemAdapter のため未使用。
+          # 追加拡張は指定しない (必要な拡張は setup-php 既定で揃う)。sodium は setup-php の PHP に静的に
+          # 組み込まれていて `:sodium` でも無効にできないため、本 E2E は sodium ありで動く (#7365)。
+          # sodium なしの環境 (#6827) での api44 の導入・実行は、ここでは検証していない。
+          # redis は本 E2E では FilesystemAdapter のため未使用。
 
       - name: Initialize Composer
         uses: ./.github/actions/composer
@@ -300,10 +300,10 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
         with:
           php-version: ${{ matrix.php }}
-          # 追加拡張は指定しない (必要な拡張は setup-php 既定で揃う)。共有レンタルサーバー相当の環境を
-          # 再現するため sodium は意図的に外す: composer.json の config.platform.ext-sodium だけで
-          # api44 (lcobucci/jwt の ext-sodium 要求) が導入でき、実行時も RSA/openssl 経路で動作することを
-          # 検証する (#6827)。redis も本 E2E は FilesystemAdapter のため未使用。
+          # 追加拡張は指定しない (必要な拡張は setup-php 既定で揃う)。sodium は setup-php の PHP に静的に
+          # 組み込まれていて `:sodium` でも無効にできないため、本 E2E は sodium ありで動く (#7365)。
+          # sodium なしの環境 (#6827) での api44 の導入・実行は、ここでは検証していない。
+          # redis は本 E2E では FilesystemAdapter のため未使用。
 
       - name: Initialize Composer
         uses: ./.github/actions/composer

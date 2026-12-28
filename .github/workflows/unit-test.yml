@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         operating-system: [ ubuntu-24.04 ]
-        php: [ '8.2', '8.3', '8.4', '8.5' ]
+        php: [ '8.2', '8.3', '8.4', '8.5', '8.6' ]
         db: [ mysql, pgsql, pgsql13, sqlite3 ]
         include:
           ## database_version: setup アクションでインストールするバージョン

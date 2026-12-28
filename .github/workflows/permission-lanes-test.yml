@@ -24,9 +24,9 @@ jobs:
       ## AGENTS.md に記載の 4 枚重ねと同じ構成。 以降の docker compose はすべてこれを見る
       COMPOSE_FILE: docker-compose.yml:docker-compose.dev.yml:docker-compose.pgsql.yml:docker-compose.permission-lanes.yml
       ## 他のジョブ (main.yml の php-versions) と同じ PHP で回す。
-      ## 8.5 は opcache がコア組み込みのため docker-php-ext-install の対象から外す
+      ## 8.5 以降は opcache がコア組み込みのため docker-php-ext-install の対象から外す
       ## (dockerbuild.yml の matrix と同じ値)
-      TAG: '8.5-apache'
+      TAG: '8.6-apache'
       EXT_INSTALL_ARGS: 'zip gd mysqli pdo_mysql intl'
       ## 分離モードは APP_ENV=prod 固定 (docker-compose.permission-lanes.yml)。
       ## prod のセッション cookie は SameSite=None のため、 HTTP だとブラウザに破棄され
