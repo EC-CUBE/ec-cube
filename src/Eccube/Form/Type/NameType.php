@@ -95,6 +95,7 @@ class NameType extends AbstractType
             'lastname_options' => [
                 'attr' => [
                     'placeholder' => 'common.last_name',
+                    'aria-label' => trans('common.last_name'),
                 ],
                 'constraints' => [
                     new Assert\Length(max: $this->eccubeConfig['eccube_name_len']),
@@ -104,6 +105,7 @@ class NameType extends AbstractType
             'firstname_options' => [
                 'attr' => [
                     'placeholder' => 'common.first_name',
+                    'aria-label' => trans('common.first_name'),
                 ],
                 'constraints' => [
                     new Assert\Length(max: $this->eccubeConfig['eccube_name_len']),

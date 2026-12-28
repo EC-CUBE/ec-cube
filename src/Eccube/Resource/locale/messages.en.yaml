@@ -35,13 +35,17 @@ common.shop_name: Shop Name
 common.address: Address
 common.pref: Prefecture
 common.postal_symbol: Postal Code
+common.postal_code: Postal Code
 common.postal_code_sample: e.g. 5530003
 common.search_postal_code: Address Search
+common.address_01: City, ward, town
+common.address_02: Street, room number
 common.address_sample_01: City, ward, town (e.g. Osaka-shi, Fukushima-ku)
 common.address_sample_02: Street, room number (e.g. Fukushima 8-3-15, ABC Apt. 201)
 common.phone_number: Phone
 common.phone_number_sample: e.g. 11122223333
 common.mail_address: Email
+common.mail_address_confirm: Email (Confirm)
 common.mail_address_sample: e.g. ec-cube@example.com
 common.repeated_confirm: Please re-enter
 common.password: Password

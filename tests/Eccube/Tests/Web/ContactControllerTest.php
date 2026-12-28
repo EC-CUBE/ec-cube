@@ -236,4 +236,26 @@ final class ContactControllerTest extends AbstractWebTestCase
         $this->assertTrue($this->client->getResponse()->isSuccessful());
         $this->assertEmailCount(0);
     }
+
+    /**
+     * 複合項目と郵便番号の入力欄に, 支援技術へ伝わる欄の名前が付いていること.
+     */
+    public function testInputsHaveAccessibleName(): void
+    {
+        $crawler = $this->client->request(Request::METHOD_GET, $this->generateUrl('contact'));
+
+        $expected = [
+            'contact_name_name01' => '姓',
+            'contact_name_name02' => '名',
+            'contact_kana_kana01' => 'セイ',
+            'contact_kana_kana02' => 'メイ',
+            'contact_postal_code' => '郵便番号',
+            'contact_address_pref' => '都道府県',
+            'contact_address_addr01' => '市区町村名',
+            'contact_address_addr02' => '番地・ビル名',
+        ];
+        foreach ($expected as $id => $label) {
+            $this->assertSame($label, $crawler->filter('#'.$id)->attr('aria-label'), $id);
+        }
+    }
 }

@@ -52,6 +52,7 @@ class KanaType extends AbstractType
             'lastname_options' => [
                 'attr' => [
                     'placeholder' => 'common.last_name_kana',
+                    'aria-label' => trans('common.last_name_kana'),
                 ],
                 'constraints' => [
                     new Assert\Regex(pattern: '/^[ァ-ヶｦ-ﾟー]+$/u', message: 'form_error.kana_only'),
@@ -61,6 +62,7 @@ class KanaType extends AbstractType
             'firstname_options' => [
                 'attr' => [
                     'placeholder' => 'common.first_name_kana',
+                    'aria-label' => trans('common.first_name_kana'),
                 ],
                 'constraints' => [
                     new Assert\Regex(pattern: '/^[ァ-ヶｦ-ﾟー]+$/u', message: 'form_error.kana_only'),
