@@ -156,6 +156,35 @@ final class PaymentControllerTest extends AbstractAdminWebTestCase
     }
 
     /**
+     * 存在しない支払方法の編集画面は 404 になる.
+     */
+    public function testEditFailNotFound(): void
+    {
+        $this->client->request(
+            Request::METHOD_GET,
+            $this->generateUrl('admin_setting_shop_payment_edit', ['id' => 9999])
+        );
+        $this->assertSame(Response::HTTP_NOT_FOUND, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+    }
+
+    /**
+     * 存在しない支払方法の編集画面へ登録しても, 新しい支払方法は作成されない.
+     */
+    public function testEditPostFailNotFound(): void
+    {
+        $before = $this->paymentRepository->count([]);
+
+        $this->client->request(
+            Request::METHOD_POST,
+            $this->generateUrl('admin_setting_shop_payment_edit', ['id' => 9999]),
+            ['payment_register' => $this->createFormData()]
+        );
+
+        $this->assertSame(Response::HTTP_NOT_FOUND, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->assertSame($before, $this->paymentRepository->count([]));
+    }
+
+    /**
      * アップロード画像が save_image にコピーされているか確認する.
      */
     public function testEditWithImage()

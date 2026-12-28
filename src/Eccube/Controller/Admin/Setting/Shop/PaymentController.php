@@ -73,12 +73,19 @@ class PaymentController extends AbstractController
 
     /**
      * @return RedirectResponse|array<string, mixed>
+     *
+     * @throws NotFoundHttpException
      */
     #[Route(path: '/%eccube_admin_route%/setting/shop/payment/new', name: 'admin_setting_shop_payment_new', methods: ['GET', 'POST'])]
     #[Route(path: '/%eccube_admin_route%/setting/shop/payment/{id}/edit', name: 'admin_setting_shop_payment_edit', requirements: ['id' => '\d+'], methods: ['GET', 'POST'])]
     #[Template(template: '@admin/Setting/Shop/payment_edit.twig')]
     public function edit(Request $request, ?Payment $Payment = null): RedirectResponse|array
     {
+        // 編集画面で該当する支払方法が無い場合, 新規登録として扱わない
+        if (is_null($Payment) && $request->attributes->has('id')) {
+            throw new NotFoundHttpException();
+        }
+
         if (is_null($Payment)) {
             $Payment = $this->paymentRepository->findOneBy([], ['sort_no' => 'DESC']);
             $sortNo = 1;
