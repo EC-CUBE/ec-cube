@@ -38,6 +38,8 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class UcpCheckoutControllerTest extends EccubeTestCase
 {
+    use UcpCheckoutPayloadTrait;
+
     /** 契約違反ハンドラの handler_id (匿名クラスから参照するため public)。 */
     public const THROWING_HANDLER_ID = 'test.ucp.throwing';
 
@@ -76,35 +78,6 @@ final class UcpCheckoutControllerTest extends EccubeTestCase
         $decoded = json_decode((string) $response->getContent(), true);
 
         return $decoded;
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function createPayload(int $productClassId, bool $withAddress = true): array
-    {
-        $payload = [
-            'currency' => 'JPY',
-            'line_items' => [['item' => ['id' => (string) $productClassId], 'quantity' => 1]],
-            'buyer' => ['first_name' => '太郎', 'last_name' => '山田', 'email' => 'ucp-agent@example.com', 'phone_number' => '0612345678'],
-        ];
-
-        if ($withAddress) {
-            $payload['fulfillment'] = [
-                'destinations' => [[
-                    'id' => 'dest-1',
-                    'last_name' => '山田',
-                    'first_name' => '太郎',
-                    'postal_code' => '5300001',
-                    'address_region' => '大阪府',
-                    'address_locality' => '大阪市北区',
-                    'street_address' => '梅田1-1-1',
-                    'phone_number' => '0612345678',
-                ]],
-            ];
-        }
-
-        return $payload;
     }
 
     public function testCreateGetCompleteHappyPath(): void
