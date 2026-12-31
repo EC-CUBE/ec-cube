@@ -15,11 +15,15 @@ declare(strict_types=1);
 
 namespace Eccube\Tests\Service\Content;
 
+use Doctrine\ORM\EntityManagerInterface;
+use Eccube\Common\EccubeConfig;
 use Eccube\Entity\Layout;
 use Eccube\Entity\Master\DeviceType;
 use Eccube\Entity\Page;
 use Eccube\Exception\ContentValidationException;
 use Eccube\Exception\ContentWriteException;
+use Eccube\Repository\PageLayoutRepository;
+use Eccube\Repository\PageRepository;
 use Eccube\Service\Content\ContentResult;
 use Eccube\Service\Content\ContentStatus;
 use Eccube\Service\Content\PageContentService;
@@ -27,6 +31,10 @@ use Eccube\Tests\EccubeTestCase;
 use Eccube\Tests\EffectiveUserTrait;
 use Eccube\Tests\TwigNamespacePathTrait;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Form\FormFactoryInterface;
+use Twig\Environment;
+use Twig\Loader\ChainLoader;
+use Twig\Loader\FilesystemLoader;
 
 final class PageContentServiceTest extends EccubeTestCase
 {
@@ -613,6 +621,91 @@ final class PageContentServiceTest extends EccubeTestCase
 
         $this->assertNotSame([], $result->writtenPaths);
         $this->assertFalse($result->containerRebuildRequired);
+    }
+
+    /**
+     * twig.paths に相対パスで登録した @user_data の探索先は, twig のローダと同じく kernel.project_dir から解決する.
+     * 作業ディレクトリから解決すると, プロジェクトルート以外から実行したときに本文を読み戻せない.
+     */
+    public function testFindTemplateResolvesRelativeUserDataPathFromProjectDir(): void
+    {
+        $projectDir = (string) self::getContainer()->getParameter('kernel.project_dir');
+        $relativeDir = 'var/test_user_data_'.bin2hex(random_bytes(4));
+        $this->createdDirs[] = $projectDir.'/'.$relativeDir;
+        (new Filesystem())->dumpFile($projectDir.'/'.$relativeDir.'/'.$this->route.'.twig', 'relative body');
+        $this->registerTwigNamespacePath('user_data', $relativeDir);
+        $Page = $this->createPluginNamespacePage($this->route, Page::EDIT_TYPE_USER);
+
+        $cwd = (string) getcwd();
+        chdir(sys_get_temp_dir());
+        try {
+            $this->assertSame('relative body', $this->pageContentService->findTemplate($Page));
+        } finally {
+            chdir($cwd);
+        }
+    }
+
+    /**
+     * ネストした ChainLoader では, Twig と同じく中の子を先に見る (登録順の深さ優先).
+     * 幅優先でたどると, 浅い位置の探索先にある本文を読み, フロントの表示と食い違う.
+     */
+    public function testFindTemplateFollowsChainLoaderOrderOfTwig(): void
+    {
+        $baseDir = sys_get_temp_dir().'/eccube_chain_'.bin2hex(random_bytes(4));
+        $this->createdDirs[] = $baseDir;
+        $fs = new Filesystem();
+        $fs->dumpFile($baseDir.'/nested/'.$this->route.'.twig', 'nested body');
+        $fs->dumpFile($baseDir.'/shallow/'.$this->route.'.twig', 'shallow body');
+
+        $nested = new FilesystemLoader();
+        $nested->addPath($baseDir.'/nested', 'user_data');
+        $shallow = new FilesystemLoader();
+        $shallow->addPath($baseDir.'/shallow', 'user_data');
+        $twig = new Environment(new ChainLoader([new ChainLoader([$nested]), $shallow]));
+
+        $container = self::getContainer();
+        $service = new PageContentService(
+            $container->get(EntityManagerInterface::class),
+            $container->get(PageRepository::class),
+            $container->get(PageLayoutRepository::class),
+            $container->get(FormFactoryInterface::class),
+            $twig,
+            new Filesystem(),
+            $container->get(EccubeConfig::class),
+        );
+        $Page = $this->createPluginNamespacePage($this->route, Page::EDIT_TYPE_USER);
+
+        $this->assertSame(
+            $twig->getLoader()->getSourceContext('@user_data/'.$this->route.'.twig')->getCode(),
+            $service->findTemplate($Page),
+            'Twig の解決と同じ本文を読み戻す'
+        );
+        $this->assertSame('nested body', $service->findTemplate($Page));
+    }
+
+    /**
+     * 上書き用ディレクトリが相対パスで登録されていても, 登録済みと判定して再構築を求めない.
+     */
+    public function testSaveDoesNotRequireContainerRebuildWhenNamespaceDirIsRegisteredRelatively(): void
+    {
+        $code = 'Relative'.bin2hex(random_bytes(4));
+        $projectDir = (string) self::getContainer()->getParameter('kernel.project_dir');
+        $namespaceDir = $this->pluginOverrideDir().'/'.$code;
+        $this->createdDirs[] = $namespaceDir;
+        mkdir($namespaceDir, 0777, true);
+        $this->registerTwigNamespacePath($code, substr($namespaceDir, strlen($projectDir) + 1));
+        $this->createPluginNamespacePage('@'.$code.'/'.$this->route, Page::EDIT_TYPE_DEFAULT);
+        $this->pageContentService = $this->createPageContentServiceWithEnabledPlugins($code);
+
+        $cwd = (string) getcwd();
+        chdir(sys_get_temp_dir());
+        try {
+            $result = $this->apply(['body' => 'body']);
+        } finally {
+            chdir($cwd);
+        }
+
+        $this->assertFalse($result->containerRebuildRequired, '相対パスの登録も kernel.project_dir から解決する');
     }
 
     /**

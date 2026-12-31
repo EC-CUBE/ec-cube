@@ -231,7 +231,9 @@ class ContentsImporter
 
                 /** @var array{route: string} $payload */
                 $result = $this->pageContentService->apply($payload, $dryRun);
-                $results[] = ContentsImportResult::ok($section, $route, $result->status);
+                // 上書き用テンプレートをコミットしてから取り込む運用では, 内容が変わらなくても (unchanged)
+                // コンテナを作り直すまでフロントへ反映されない. 呼び出し側で案内できるよう引き継ぐ
+                $results[] = ContentsImportResult::ok($section, $route, $result->status, $result->containerRebuildRequired);
             } catch (ContentValidationException|\InvalidArgumentException $e) {
                 $results[] = ContentsImportResult::failed($section, $route, $this->describe($e));
             }
