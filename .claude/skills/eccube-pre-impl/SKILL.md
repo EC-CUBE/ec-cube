@@ -71,6 +71,9 @@ description: 新規機能の設計・実装を始める直前のチェックリ�
 - ❌ `flush()` を確定として扱う → ✅ `TransactionListener` が 1 リクエスト＝1 トランザクションで包み、コミットは `kernel.terminate`。`flush` は SQL 発行のみ
 - ❌ `if` の下のロックを「条件付きだからほぼ通らない」と読む → ✅ 条件に使うプロパティが永続化されているか確かめる。非永続（transient）なら DB 読み込み直後は常に `null` で、その分岐は毎回実行される
 - ❌ 既存サービスを `#[AsDecorator]` で包む（コアに用例が無く作法が不一致）→ ✅ `services.yaml` で `decorates` ＋ `$inner: '@.inner'` 委譲にする
+- ❌ DB を commit してからテンプレートを `dumpFile()` する → ✅ トランザクションの中で DB → ファイルの順。書き出しの失敗は DB ごと戻るが、書き出し後の commit 失敗ではファイルが残る
+- ❌ テンプレートを無条件に `dumpFile()` する → ✅ 本文が同じなら書かない（`app/template` の写しが upstream の修正を隠す）
+- ❌ 管理画面と CLI で検証や書き出しを別々に実装する → ✅ 同じ `*ContentService` を通し、検証は FormType の submit で行う
 
 > 実装パターン・コード例・実行方法: `.claude/skills/eccube-service/SKILL.md`
 
@@ -134,6 +137,7 @@ description: 新規機能の設計・実装を始める直前のチェックリ�
 - ❌ テンプレートイベントにエンティティ永続化など業務処理を書く → ✅ 見た目調整のみ。業務は対応するコントローライベントへ
 - ❌ inline `<script>` に素の `json_encode` で埋める → ✅ `</script>` で XSS。`|json_encode_safe`（JSON-LD は `|json_ld`）を使う。属性値には不可
 - ❌ `on('show.bs.modal', …)` を「BS5 は jQuery 非対応」と書き換える → ✅ 本体は BS5.3 と jQuery を併存させ、jQuery 側にも発火する。実機で確認する
+- ❌ 変更しないコアテンプレートを `app/template/` にコピーして置く → ✅ 写しが upstream の修正を隠す。変えるものだけ置く
 
 > 実装パターン・コード例・実行方法: `.claude/skills/eccube-twig-template/SKILL.md`
 
@@ -208,6 +212,8 @@ description: 新規機能の設計・実装を始める直前のチェックリ�
 - ❌ エンティティトレイトに `#[EntityExtension(Target::class)]` を付け忘れ → ✅ 付けないとプロキシに乗らない
 - ❌ トレイト追加後にプロキシ再生成を忘れる → ✅ `bin/console eccube:generate:proxies`
 - ❌ 「無効化したプラグインは読み込まれない」と考える → ✅ `registerBundles()` は DB を見ず `app/Plugin` 直下の `bundles.php` を全て `require` する
+- ❌ `eccube:plugin:*` の終了コード `0` で完了扱いにし、そのままアクセスを受ける → ✅ 続けて `eccube:cache:build`。分離した構成ではコンテナ未生成で 500
+- ❌ プラグインが実行時に `app/PluginData` へ書く → ✅ `eccube_runtime_dir` 配下か DB へ。`app/PluginData` はレーン S
 
 > 実装パターン・コード例・実行方法: `.claude/skills/eccube-plugin/SKILL.md`
 
@@ -250,13 +256,32 @@ description: 新規機能の設計・実装を始める直前のチェックリ�
 - ❌ `execute()` に業務的な計算・判定・複数 Repository 横断処理を直書き → ✅ Service／Repository へ委譲し、コマンドは入出力と終了コードに徹する
 - ❌ コンストラクタで `parent::__construct()` を呼び忘れる → ✅ コマンドでは必須（呼ばないと実行時エラー）
 - ❌ サービス定義に手書きで `console.command` タグを足す → ✅ `#[AsCommand]` ＋ `autoconfigure` 任せ（手動登録不要）
-- ❌ `execute()` の戻り値を書かない／`void` にする → ✅ `int` を返す（正常 `0`、異常は非 0）
+- ❌ `execute()` の戻り値を書かない／`void` にする → ✅ `int` を返す（`0` 正常 / `1` 失敗 / `2` 引数不正 / `3` 完了したが手動操作が必要）
+- ❌ キャッシュ削除に失敗しても `$io->error()` を出して `return 0` → ✅ `3`（`EXIT_MANUAL_ACTION_REQUIRED`）と必要な操作の案内を返す
+- ❌ コンテンツの書き込みを `new`/`edit` に分ける・`--dry-run`/`--format=json` が無い → ✅ `apply`（upsert）＋ `ContentCommandTrait`（鍵の差し替え等は別の契約）
 - ❌ ループ内で毎回 `flush()` してバッチが遅い → ✅ バッチサイズごとにまとめて `flush()`、端数も最後に flush
 - ❌ 「Symfony Scheduler で定期実行」と推測で書く → ✅ コアに機構は無い。OS の cron から `bin/console` を叩く前提で冪等に作る
 - ❌ コマンド名を独自の命名で付ける → ✅ `eccube:` 接頭辞のコロン区切り（既存コマンドに倣う）
-- ❌ `Process` を既定のまま長時間 subprocess を実行 → ✅ `setTimeout(null)` を設定（既定60秒で cache:build 等が kill され中途半端な成果物が残る）
+- ❌ `Process` を既定のまま長時間 subprocess を実行 → ✅ cwd に `kernel.project_dir`、`setTimeout(null)`（既定60秒で cache:build 等が kill される）
 
 > 実装パターン・コード例・実行方法: `.claude/skills/eccube-command/SKILL.md`
+
+## 権限レーン（Web サーバー / CLI の書き込み分離）
+
+**触るとき**: 実行時にファイルへ書く処理・キャッシュ・`bin/console` の実行ユーザー
+
+- ❌ リクエスト処理中に `app/template` / `html/user_data` / `.env` / `var/build` へ書く → ✅ CLI コマンド化し、管理画面は読み取り専用モードで代替コマンドを案内する
+- ❌ 実行時の一時ファイルを `kernel.cache_dir` や `var/` 直下に作る → ✅ `eccube_runtime_dir` 配下（レーン W）に置く
+- ❌ `cache:clear --no-warmup` を分離した構成で実行する → ✅ `eccube:cache:build`。コンテナが再生成されず次のリクエストで 500 になる
+- ❌ prod で `var/runtime/{env}/twig` を消して反映したつもりになる → ✅ 優先されるのは `var/build/{env}/twig`。`eccube:cache:build`
+- ❌ `is_writable()` で Web サーバーから書けるかを判定する → ✅ 実行ユーザーの可否しか分からない。`PermissionDiagnostic` に任せる
+- ❌ `mkdir($dir, 0777)` / `umask(0000)` を書く → ✅ `0755`。umask は `ECCUBE_UMASK` で運用側が決める
+- ❌ 書き込み先を増やしたのに `PermissionRequirementProvider` へ登録しない → ✅ 登録しないパスは診断されない
+- ❌ `www-data` をコード・設定・テストに固定する → ✅ 環境ごとに異なる。所有者から実測し、テストは所有者 +1 等の相対値で書く
+- ❌ WARN だけの診断結果を「分離できている」と読む → ✅ `.web_server != null` と uid の不一致まで確認する
+- ❌ root で `bin/console` を実行して権限エラーを回避する → ✅ 対象レーンの所有者で実行する。root 所有のファイルは双方から書けなくなる
+
+> レーンの判断基準・実行ユーザーの選び方・診断の読み方: `.claude/skills/eccube-permission-lanes/SKILL.md`
 
 ## PHPUnit テスト
 

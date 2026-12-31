@@ -52,7 +52,13 @@ version: '3'
 # 切り替え前の www-data の uid で作成されたディレクトリが残り、切り替え後の Web サーバーから
 # 書き込めなくなる (例: var/runtime/{env}/mcp-sessions)。
 #
-#   docker compose ... down -v
+# down -v は DB の pg-database ボリュームも削除するため使わず, var ボリュームだけを削除する。
+#
+#   docker compose ... down
+#   docker volume rm "$(docker compose ... config --format json | jq -r '.volumes.var.name')"
+#
+# 既定モードの SQLite (var/eccube.db) は var ボリュームにあるため, この手順で消える
+# (分離モードは SQLite を使わない)。残したいときは削除の前に退避すること。
 #
 # レーン W のディレクトリ (html/upload/**) はホスト側でも www-data の uid 所有になる。
 # 既定モードへ戻すときは所有者を元に戻すこと。
